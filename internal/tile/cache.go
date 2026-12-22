@@ -413,3 +413,9 @@ func (c *Cacher) evictLRUContentLocked() {
 		built[i].t.DDS.ClearAllData()
 	}
 }
+
+// Shutdown stops the Cacher's download workers once their queued jobs
+// finish. The Cacher must not be used afterwards.
+func (c *Cacher) Shutdown() {
+	c.fetchPool.Close()
+}

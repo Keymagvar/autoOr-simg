@@ -1,7 +1,3 @@
-// Package config is the Go equivalent of aoconfig.py: a typed config
-// struct (instead of Python's dynamic SectionParser), loaded from and saved
-// to ~/.autoortho in an INI-compatible format so an existing Python install
-// can be picked up without losing settings.
 package config
 
 import (
@@ -12,161 +8,62 @@ import (
 	"strings"
 )
 
+// General holds app-level behaviour.
 type General struct {
 	GUI        bool // show the one-shot startup toast / auto-open browser
 	ShowConfig bool
 	Debug      bool
-	AutoOpenUI bool // DESIGN.md §3: open the browser to :5000 on startup
-	Headless   bool // DESIGN.md §3: no toast, no browser launch
+	AutoOpenUI bool // open the dashboard in a browser on startup
+	Headless   bool // no toast, no browser launch
 	EnableTray bool // native taskbar/menu-bar icon (internal/tray); ignored under Headless
 }
 
+// Paths are the folders the app reads and writes.
 type Paths struct {
-	XplanePath  string
-	SceneryPath string
-	CacheDir    string
-	DownloadDir string
-	LogFile     string
+	XplanePath string // X-Plane 12 root (holds Global Scenery and Custom Scenery)
+	CacheDir   string // downloaded imagery chunks
+	LogFile    string
 }
 
-// AutoOrtho holds the quality/performance tradeoffs. MinZoom is the field
-// DESIGN.md calls out explicitly: it exists in the Python config file today
-// but was never exposed in the GUI. It's a floor on how far a tile is
-// allowed to degrade under load, not a ceiling on max quality.
+// AutoOrtho holds the imagery download settings.
 type AutoOrtho struct {
+	// MaptypeOverride is the imagery provider; "" means the default (BI).
 	MaptypeOverride string
-	MinZoom         int
-	// MaxZoom (0 = disabled, no cap — the default, matching every prior
-	// release's behavior) is new in the Go port, not present in the
-	// Python original: a user-requested ceiling on the highest zoom ever
-	// fetched, trading texture sharpness for real disk/bandwidth savings
-	// — e.g. capping at 15 even when installed scenery references
-	// zoom-18 tiles. See internal/tile.NewTile's doc comment for exactly
-	// how it's applied (row/col are shifted along with zoom, not just
-	// the zoom number).
-	MaxZoom  int
-	MaxWait  float64
-	Maptypes []string
-
-	// FetchThreads sizes the single, shared, process-wide chunk-fetch
-	// worker pool (internal/tile.FetchPool) every tile's every chunk
-	// request competes through equally — the Go port's equivalent of
-	// getortho.py's ChunkGetter (which uses the exact same default, 32).
-	// Previously present but unused (a leftover from an earlier per-tile
-	// concurrency design); wired up for real after a real finding
-	// (the "Berlin" case): a per-tile/per-build concurrency split let a
-	// handful of tiles monopolize fetch concurrency while hundreds of
-	// others, under heavy simultaneous demand, got none at all.
+	Maptypes        []string
+	// FetchThreads sizes the one shared chunk download pool.
 	FetchThreads int
-
-	// MaxConcurrentBuilds bounds how many tiles may simultaneously be
-	// running BuildMipmap's composite/compress work — originally added in
-	// direct response to a real finding: X-Plane can open many tiles at
-	// once, and with no cap here each one started a full build (~67MB
-	// transient RGBA composite) simultaneously, driving RSS to ~20GB on a
-	// real test flight. See DESIGN.md §9/§2's notes and internal/tile's
-	// buildSem.
-	//
-	// Raised from an original 8 to 32 after a second real finding
-	// (the "Berlin" case): FetchThreads, not this field, is what
-	// bounds chunk-fetch *concurrency and fairness* process-wide now (a
-	// shared pool every tile's chunks compete through equally) — this
-	// field only bounds simultaneous transient composite-buffer memory, a
-	// purely different concern.
-	//
-	// Raised again, from 32 to 128, after the ~67MB-per-build premise
-	// above went stale: a later architecture rewrite
-	// (fetchComposeCompressed, internal/tile/tile.go) eliminated that
-	// buffer for the common case — a mip0 build's real transient cost is
-	// now ~9-10MB (the compressed output plus a few in-flight chunk
-	// buffers), not 67MB. At 32 this field was gating the *cheap* path
-	// far more tightly than its own math required, which — confirmed by a
-	// live CPU profile and a direct before/after stress-tool comparison
-	// of a real dense-view burst — pushed tiles into
-	// zoomDropForLoad's *degraded* path (internal/tile/tile.go) more
-	// often than necessary. That path, unlike the common case, still
-	// allocates a genuine 64MB RGBA buffer (cropScaleUp's upscale output)
-	// and spends the bulk of its CPU time there — so the old cap was
-	// perversely *causing* more of the original 67MB-class memory
-	// pressure it existed to prevent, not less. Measured: 32→128 took a
-	// 300-tile synthetic burst from zoom_dropped_total=914 and a 8.2GB
-	// RSS peak to zoom_dropped_total=0 and a 3.8GB peak — fewer
-	// degradations *and* lower memory, not a tradeoff between them. The
-	// real, independent safety net for resident (not transient) memory —
-	// MaxOpenTiles' admission control plus LRU content eviction — is
-	// unaffected by this field either way.
-	MaxConcurrentBuilds int
-
-	// MaxOpenTiles bounds how many tiles the Cacher will build at full
-	// quality while simultaneously open (Refs>0) — distinct from both
-	// MaxConcurrentBuilds (which only throttles active builds, not
-	// resident ones already finished) and the Cacher's maxTiles cap
-	// (which can only evict idle tiles, never ones X-Plane is actually
-	// holding open). Loading a large area can leave
-	// far more tiles open at once than either of those caps ever
-	// constrains, and each fully-built tile holds ~11MB of compressed
-	// mipmap data resident for as long as it's open — unbounded tile
-	// count times that is exactly what drove a real OOM. Once open-tile
-	// count exceeds this, newly-opened tiles are served the cheap,
-	// near-zero-memory solid-color fallback (DESIGN.md §7) instead of a
-	// real build, until enough tiles close to drop back under budget.
-	// Default 300 ≈ 3.3GB of full-quality tiles resident at once, chosen
-	// to leave headroom under an 8GB system alongside X-Plane itself and
-	// MaxConcurrentBuilds' transient build memory.
-	MaxOpenTiles int
-
-	// ChunkConcurrency is now a no-op, kept only for config/API
-	// backward-compat — see internal/tile.NewTile's own note on
-	// chunkConcurrencyOverride. It originally bounded chunk-fetch
-	// concurrency *within* a single tile's build, but
-	// the "Berlin" finding replaced that per-tile model with FetchThreads'
-	// shared, process-wide FetchPool (fairer under heavy simultaneous
-	// demand). Deliberately not reused for anything else and deliberately
-	// removed from the web UI — showing a control that silently does
-	// nothing would violate the "UI reflects the real backend" rule.
-	// Setting this to anything other than 0 has no effect.
-	ChunkConcurrency int
-
-	// PerformanceMode is "quality" (default), "balanced", or "speed" —
-	// picks how aggressively internal/tile.zoomDropForLoad steps down to
-	// a coarser, cheaper mip0 fetch under heavy concurrent-build load,
-	// via SetPerformanceMode. Added after a real flight found a dense,
-	// wide-view cold load pegging every CPU core on decode+compress work
-	// (not network — confirmed no new downloads were happening at the
-	// time); a closed-source competitor (XPME) independently ships an
-	// analogous memory/quality toggle, which is real evidence this exact
-	// tradeoff is something users want direct control over, not just
-	// internal auto-tuning. An invalid/unrecognized value is treated as
-	// "quality" (SetPerformanceMode's own fallback), not an error — a
-	// hand-edited typo should degrade safely, not break startup.
-	PerformanceMode string
-
-	// DisableCoarseFallback, when true, turns off getBestCachedChunk's
-	// blurry-but-geographically-correct coarser-zoom stand-in for a
-	// slow/missing chunk (internal/tile.SetDisableCoarseFallback), falling
-	// back to the flat fallbackColor patch instead. Default false (the
-	// stand-in stays on) — it was ported from getortho.py's Tile.get_best_chunk
-	// specifically because a flat patch reads as a glitch, while the blurry
-	// stand-in reads as normal progressive loading. Exposed as a real
-	// setting because a real flight found it reads as a soft-focus effect
-	// over land but a washed-out "dirty" look over water, where low-zoom
-	// provider imagery skews algae-tinted blue-green — land-heavy flying
-	// should probably leave this off, water-heavy flying may prefer it on.
-	DisableCoarseFallback bool
 }
 
-// Compression is the Go name for the Python config's [pydds] section.
+// Live controls the on-demand scenery generator.
+type Live struct {
+	// TextureZoom is the imagery zoom of the ortho textures: a 4096 px
+	// texture covers 16x16 tiles of this zoom (16 = about 2.4 m/px).
+	TextureZoom int
+	// Textures is "full" (download every texture) or "neutral" (grey
+	// placeholders only: mesh testing without downloads).
+	Textures string
+	// SquareWorkers is how many 1° squares are built at once.
+	SquareWorkers int
+	// TextureWorkers is how many textures are built at once.
+	TextureWorkers int
+	// Ring is how many squares beyond X-Plane's loaded window are built ahead.
+	Ring int
+	// AutoStart starts live mode when the app starts.
+	AutoStart bool
+	// AutoReload makes X-Plane reload its scenery once after it connects
+	// (or the aircraft is moved far) if the area it loaded was built
+	// after it loaded it.
+	AutoReload bool
+	// SceneryBudgetGB caps the photo textures written into the packs.
+	SceneryBudgetGB int
+	// MinFreeGB pauses all building and downloads when either disk (cache
+	// or X-Plane) has less free space than this.
+	MinFreeGB int
+}
+
 type Compression struct {
 	Compressor string // "ISPC" or "STB"
 	Format     string // "BC1" or "BC3"
-}
-
-type Scenery struct {
-	NoClean bool
-}
-
-type Fuse struct {
-	Threading bool
 }
 
 type FlightData struct {
@@ -178,46 +75,27 @@ type Cache struct {
 	FileCacheSizeGB int
 }
 
-// Memory holds the DESIGN.md §9 watchdog's staged RSS thresholds, each a
-// fraction of total system memory (not an absolute size) so one default
-// works sensibly across an 8GB laptop and a 64GB desktop alike. Soft
-// triggers aggressive-but-safe eviction of idle tiles; Hard is a loud
-// warning; Critical runs the same guaranteed shutdown sequence DESIGN.md
-// §4(c)/§8 already provides, to get ahead of the OS OOM-killer rather than
-// wait for it.
 type Memory struct {
 	SoftPercent     float64
 	HardPercent     float64
 	CriticalPercent float64
 }
 
-// SceneryMount is a derived (not persisted) root/mount pair, computed the
-// same way aoconfig.py's get_config() scans ao_scenery_path.
-type SceneryMount struct {
-	Root  string
-	Mount string
-}
-
 type Config struct {
 	General     General
 	Paths       Paths
 	AutoOrtho   AutoOrtho
+	Live        Live
 	Compression Compression
-	Scenery     Scenery
-	Fuse        Fuse
 	FlightData  FlightData
 	Cache       Cache
 	Memory      Memory
 
-	// Derived, computed on Load(), not written back on Save().
-	AOSceneryPath           string
 	XplaneCustomSceneryPath string
-	SceneryMounts           []SceneryMount
 
 	confFile string
 }
 
-// DefaultConfigPath mirrors aoconfig.py: os.path.expanduser("~/.autoortho").
 func DefaultConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -234,71 +112,44 @@ func defaultDataDir() (string, error) {
 	return filepath.Join(home, ".autoortho-data"), nil
 }
 
-// Default returns the same defaults as aoconfig.py's _defaults template.
 func Default() (*Config, error) {
 	dataDir, err := defaultDataDir()
 	if err != nil {
 		return nil, err
 	}
-
 	return &Config{
-		General: General{
-			GUI:        true,
-			ShowConfig: true,
-			Debug:      false,
-			AutoOpenUI: true,
-			Headless:   false,
-			EnableTray: true,
-		},
+		General: General{GUI: true, ShowConfig: true, AutoOpenUI: true, EnableTray: true},
 		Paths: Paths{
-			XplanePath:  "",
-			SceneryPath: "",
-			CacheDir:    filepath.Join(dataDir, "cache"),
-			DownloadDir: filepath.Join(dataDir, "downloads"),
-			LogFile:     filepath.Join(dataDir, "logs", "autoortho.log"),
+			CacheDir: filepath.Join(dataDir, "cache"),
+			LogFile:  filepath.Join(dataDir, "logs", "autoortho.log"),
 		},
 		AutoOrtho: AutoOrtho{
-			MaptypeOverride:       "",
-			MinZoom:               12,
-			MaxZoom:               0, // disabled by default — no behavior change for existing installs
-			MaxWait:               0.5,
-			Maptypes:              []string{"Null", "BI", "NAIP", "EOX", "USGS", "Firefly"},
-			FetchThreads:          32,
-			MaxConcurrentBuilds:   128, // see the field's own doc comment — 32 was stale, this is measured
-			MaxOpenTiles:          300,
-			ChunkConcurrency:      0,         // 0 = use provider.go's per-provider default (24 multi-server / 12 single-server)
-			PerformanceMode:       "quality", // today's original zoomDropForLoad thresholds — no behavior change for existing installs
-			DisableCoarseFallback: false,     // blurry stand-in stays on by default — no behavior change for existing installs
+			Maptypes:     []string{"BI", "NAIP", "EOX", "USGS", "Firefly"},
+			FetchThreads: 128,
 		},
-		Compression: Compression{
-			Compressor: "ISPC",
-			Format:     "BC1",
+		Live: Live{
+			TextureZoom:     16,
+			Textures:        "full",
+			SquareWorkers:   2,
+			TextureWorkers:  8,
+			Ring:            1,
+			AutoStart:       true,
+			SceneryBudgetGB: 60,
+			MinFreeGB:       10,
 		},
-		Scenery: Scenery{NoClean: false},
-		Fuse:    Fuse{Threading: true},
-		FlightData: FlightData{
-			WebUIPort:     5000,
-			XPlaneUDPPort: 49000,
-		},
-		Cache: Cache{FileCacheSizeGB: 30},
-		Memory: Memory{
-			SoftPercent:     0.50,
-			HardPercent:     0.70,
-			CriticalPercent: 0.85,
-		},
+		Compression: Compression{Compressor: "ISPC", Format: "BC1"},
+		FlightData:  FlightData{WebUIPort: 5000, XPlaneUDPPort: 49000},
+		Cache:       Cache{FileCacheSizeGB: 30},
+		Memory:      Memory{SoftPercent: 0.50, HardPercent: 0.70, CriticalPercent: 0.85},
 	}, nil
 }
 
-// Load reads confFile (if it exists) over top of Default(), then computes
-// derived fields and ensures the directories it needs exist — same overall
-// shape as aoconfig.py's load()+get_config().
 func Load(confFile string) (*Config, error) {
 	cfg, err := Default()
 	if err != nil {
 		return nil, err
 	}
 	cfg.confFile = confFile
-
 	if data, err := os.ReadFile(confFile); err == nil {
 		doc, err := parseIni(strings.NewReader(string(data)))
 		if err != nil {
@@ -308,13 +159,15 @@ func Load(confFile string) (*Config, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-
 	if err := cfg.ComputeDerived(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
 }
 
+// applyIni reads known keys; keys of removed features (scenery_path,
+// download_dir, min_zoom, maxwait, [fuse], ...) are ignored and dropped on
+// the next Save.
 func (c *Config) applyIni(doc *iniDoc) {
 	g := doc.section("general")
 	setBool(&c.General.GUI, g, "gui")
@@ -325,35 +178,38 @@ func (c *Config) applyIni(doc *iniDoc) {
 
 	p := doc.section("paths")
 	setStr(&c.Paths.XplanePath, p, "xplane_path")
-	setStr(&c.Paths.SceneryPath, p, "scenery_path")
 	setStr(&c.Paths.CacheDir, p, "cache_dir")
-	setStr(&c.Paths.DownloadDir, p, "download_dir")
 	setStr(&c.Paths.LogFile, p, "log_file")
 
 	a := doc.section("autoortho")
 	setStr(&c.AutoOrtho.MaptypeOverride, a, "maptype_override")
-	setInt(&c.AutoOrtho.MinZoom, a, "min_zoom")
-	setInt(&c.AutoOrtho.MaxZoom, a, "max_zoom")
-	setFloat(&c.AutoOrtho.MaxWait, a, "maxwait")
 	setInt(&c.AutoOrtho.FetchThreads, a, "fetch_threads")
-	setInt(&c.AutoOrtho.MaxConcurrentBuilds, a, "max_concurrent_builds")
-	setInt(&c.AutoOrtho.MaxOpenTiles, a, "max_open_tiles")
-	setInt(&c.AutoOrtho.ChunkConcurrency, a, "chunk_concurrency")
-	setStr(&c.AutoOrtho.PerformanceMode, a, "performance_mode")
-	setBool(&c.AutoOrtho.DisableCoarseFallback, a, "disable_coarse_fallback")
 	if v, ok := a.get("maptypes"); ok {
 		c.AutoOrtho.Maptypes = parseStringList(v)
 	}
+	// "Null" was a FUSE-era pseudo provider (flat colour); not an imagery source.
+	kept := c.AutoOrtho.Maptypes[:0]
+	for _, m := range c.AutoOrtho.Maptypes {
+		if m != "Null" {
+			kept = append(kept, m)
+		}
+	}
+	c.AutoOrtho.Maptypes = kept
+
+	l := doc.section("live")
+	setInt(&c.Live.TextureZoom, l, "texture_zoom")
+	setStr(&c.Live.Textures, l, "textures")
+	setInt(&c.Live.SquareWorkers, l, "square_workers")
+	setInt(&c.Live.TextureWorkers, l, "texture_workers")
+	setInt(&c.Live.Ring, l, "ring")
+	setBool(&c.Live.AutoStart, l, "auto_start")
+	setBool(&c.Live.AutoReload, l, "auto_reload")
+	setInt(&c.Live.SceneryBudgetGB, l, "scenery_budget_gb")
+	setInt(&c.Live.MinFreeGB, l, "min_free_gb")
 
 	pd := doc.section("pydds")
 	setStr(&c.Compression.Compressor, pd, "compressor")
 	setStr(&c.Compression.Format, pd, "format")
-
-	sc := doc.section("scenery")
-	setBool(&c.Scenery.NoClean, sc, "noclean")
-
-	fu := doc.section("fuse")
-	setBool(&c.Fuse.Threading, fu, "threading")
 
 	fd := doc.section("flightdata")
 	setInt(&c.FlightData.WebUIPort, fd, "webui_port")
@@ -368,40 +224,42 @@ func (c *Config) applyIni(doc *iniDoc) {
 	setFloat(&c.Memory.CriticalPercent, me, "critical_percent")
 }
 
-// ComputeDerived (re)derives every path/list that depends on the raw
-// XplanePath/SceneryPath fields — AOSceneryPath, XplaneCustomSceneryPath,
-// and SceneryMounts (scanned fresh from disk each call). Exported, not just
-// an internal Load() step, because a scenery region installed through the
-// web UI mid-session (doInstallRegion) needs this rerun afterward: without
-// it, SceneryMounts stays frozen at whatever existed when the process
-// started, so a freshly downloaded region never becomes mountable until a
-// full restart — the web UI's Run button would silently do nothing (zero
-// configured mounts to loop over, no error) even though the scenery really
-// is there on disk.
+// Validate clamps values to what the generator supports.
+func (c *Config) Validate() {
+	c.Live.TextureZoom = min(max(c.Live.TextureZoom, 12), 19)
+	if c.Live.Textures != "neutral" {
+		c.Live.Textures = "full"
+	}
+	c.Live.SquareWorkers = min(max(c.Live.SquareWorkers, 1), 8)
+	c.Live.TextureWorkers = min(max(c.Live.TextureWorkers, 1), 32)
+	c.Live.Ring = min(max(c.Live.Ring, 0), 3)
+	c.AutoOrtho.FetchThreads = min(max(c.AutoOrtho.FetchThreads, 1), 256)
+	// Limits are never off: a cap that can be disabled is how the old
+	// cache reached 133 GB.
+	c.Cache.FileCacheSizeGB = min(max(c.Cache.FileCacheSizeGB, 2), 2000)
+	c.Live.SceneryBudgetGB = min(max(c.Live.SceneryBudgetGB, 5), 4000)
+	c.Live.MinFreeGB = min(max(c.Live.MinFreeGB, 2), 500)
+}
+
+// Maptype is the provider to use.
+func (c *Config) Maptype() string {
+	if c.AutoOrtho.MaptypeOverride != "" {
+		return c.AutoOrtho.MaptypeOverride
+	}
+	return "BI"
+}
+
 func (c *Config) ComputeDerived() error {
-	c.AOSceneryPath = filepath.Join(c.Paths.SceneryPath, "z_autoortho", "scenery")
-
-	abs, err := filepath.Abs(filepath.Join(c.Paths.XplanePath, "Custom Scenery"))
-	if err != nil {
-		return err
-	}
-	c.XplaneCustomSceneryPath = abs
-
-	c.SceneryMounts = nil
-	entries, err := os.ReadDir(c.AOSceneryPath)
-	if err == nil {
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			c.SceneryMounts = append(c.SceneryMounts, SceneryMount{
-				Root:  filepath.Join(c.AOSceneryPath, e.Name()),
-				Mount: filepath.Join(c.XplaneCustomSceneryPath, e.Name()),
-			})
+	c.Validate()
+	c.XplaneCustomSceneryPath = ""
+	if c.Paths.XplanePath != "" {
+		abs, err := filepath.Abs(filepath.Join(c.Paths.XplanePath, "Custom Scenery"))
+		if err != nil {
+			return err
 		}
+		c.XplaneCustomSceneryPath = abs
 	}
-
-	for _, dir := range []string{c.Paths.CacheDir, c.Paths.DownloadDir, filepath.Dir(c.Paths.LogFile), c.AOSceneryPath} {
+	for _, dir := range []string{c.Paths.CacheDir, filepath.Dir(c.Paths.LogFile)} {
 		if dir == "" {
 			continue
 		}
@@ -426,33 +284,28 @@ func (c *Config) Save() error {
 
 	p := doc.section("paths")
 	p.set("xplane_path", c.Paths.XplanePath)
-	p.set("scenery_path", c.Paths.SceneryPath)
 	p.set("cache_dir", c.Paths.CacheDir)
-	p.set("download_dir", c.Paths.DownloadDir)
 	p.set("log_file", c.Paths.LogFile)
 
 	a := doc.section("autoortho")
 	a.set("maptype_override", c.AutoOrtho.MaptypeOverride)
-	a.set("min_zoom", strconv.Itoa(c.AutoOrtho.MinZoom))
-	a.set("max_zoom", strconv.Itoa(c.AutoOrtho.MaxZoom))
-	a.set("maxwait", strconv.FormatFloat(c.AutoOrtho.MaxWait, 'f', -1, 64))
 	a.set("fetch_threads", strconv.Itoa(c.AutoOrtho.FetchThreads))
-	a.set("max_concurrent_builds", strconv.Itoa(c.AutoOrtho.MaxConcurrentBuilds))
-	a.set("max_open_tiles", strconv.Itoa(c.AutoOrtho.MaxOpenTiles))
-	a.set("chunk_concurrency", strconv.Itoa(c.AutoOrtho.ChunkConcurrency))
-	a.set("performance_mode", c.AutoOrtho.PerformanceMode)
-	a.set("disable_coarse_fallback", boolStr(c.AutoOrtho.DisableCoarseFallback))
 	a.set("maptypes", "["+strings.Join(quoteAll(c.AutoOrtho.Maptypes), ", ")+"]")
+
+	l := doc.section("live")
+	l.set("texture_zoom", strconv.Itoa(c.Live.TextureZoom))
+	l.set("textures", c.Live.Textures)
+	l.set("square_workers", strconv.Itoa(c.Live.SquareWorkers))
+	l.set("texture_workers", strconv.Itoa(c.Live.TextureWorkers))
+	l.set("ring", strconv.Itoa(c.Live.Ring))
+	l.set("auto_start", boolStr(c.Live.AutoStart))
+	l.set("auto_reload", boolStr(c.Live.AutoReload))
+	l.set("scenery_budget_gb", strconv.Itoa(c.Live.SceneryBudgetGB))
+	l.set("min_free_gb", strconv.Itoa(c.Live.MinFreeGB))
 
 	pd := doc.section("pydds")
 	pd.set("compressor", c.Compression.Compressor)
 	pd.set("format", c.Compression.Format)
-
-	sc := doc.section("scenery")
-	sc.set("noclean", boolStr(c.Scenery.NoClean))
-
-	fu := doc.section("fuse")
-	fu.set("threading", boolStr(c.Fuse.Threading))
 
 	fd := doc.section("flightdata")
 	fd.set("webui_port", strconv.Itoa(c.FlightData.WebUIPort))

@@ -326,6 +326,8 @@ var (
 // internal auto-tuning knob.
 func SetPerformanceMode(mode string) {
 	switch mode {
+	case "off": // never drop: live mode writes textures to disk for good, and keeps every build slot busy
+		zoomDropThreshold1, zoomDropThreshold2 = 2, 2
 	case "speed":
 		zoomDropThreshold1, zoomDropThreshold2 = 0.2, 0.4
 	case "balanced":
@@ -431,6 +433,20 @@ func (t *Tile) fetchGrid(ctx context.Context, col, row, w, h, zoom int, onResult
 	var freshCount atomic.Int64
 
 	fetchOne := func(c, r int) {
+		// Still queued in FetchPool when this call gave up waiting: drop
+		// it instead of fetching. Fetches already in flight at abandonment
+		// still finish and warm the disk cache (the getortho.py-parity
+		// behavior described above fetchComposite), but queued ones must
+		// not: under sustained overload (a VR session, 2026-12-17) every
+		// timed-out build left up to 256 jobs in the FIFO queue, so new
+		// builds sat behind an ever-growing backlog of work nobody was
+		// waiting for and timed out with 256/256 missing, indefinitely —
+		// ~1000 timeouts/min while the pool drained ~100 chunks/s.
+		// Whatever X-Plane still needs is re-requested by the next read
+		// or by background repair.
+		if abandoned.Load() {
+			return
+		}
 		chunkCol, chunkRow := col+c, row+r
 		chunk := &Chunk{Col: chunkCol, Row: chunkRow, Zoom: zoom, Maptype: t.Maptype, CacheDir: t.CacheDir}
 		data, err := chunk.Fetch(ctx, t.Client, t.Provider, (col+c)%t.Provider.NumServers)

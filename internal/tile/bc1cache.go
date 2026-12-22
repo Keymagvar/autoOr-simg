@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
 
 // bc1CachePath returns the on-disk path for this tile's mipmap idx's
@@ -26,6 +27,17 @@ import (
 // so %T is the simplest correct way to never silently reuse one backend's
 // output under a different one (e.g. a cgo build's cache being picked up
 // by a later CGO_ENABLED=0 run).
+// bc1CacheEnabled turns the compressed-copy cache on or off. Live mode
+// turns it off: every finished texture is already kept in the scenery
+// pack, so the copy only doubled disk use (7 GB of an 11 GB cache in the
+// first live flight).
+var bc1CacheEnabled atomic.Bool
+
+func init() { bc1CacheEnabled.Store(true) }
+
+// SetBC1Cache enables or disables the compressed-copy cache process-wide.
+func SetBC1Cache(on bool) { bc1CacheEnabled.Store(on) }
+
 func (t *Tile) bc1CachePath(idx int) string {
 	return filepath.Join(t.CacheDir, fmt.Sprintf("bc1_%d_%d_%d_%s_mm%d_%T.bin",
 		t.Row, t.Col, t.Zoom, t.Maptype, idx, t.DDS.Compressor))
@@ -40,7 +52,7 @@ func (t *Tile) bc1CachePath(idx int) string {
 // file content, unlike Chunk's own JPEG cache, has no independent magic
 // bytes of its own to validate against.
 func (t *Tile) loadBC1Cache(idx int) ([]byte, bool) {
-	if t.CacheDir == "" {
+	if t.CacheDir == "" || !bc1CacheEnabled.Load() {
 		return nil, false
 	}
 	data, err := os.ReadFile(t.bc1CachePath(idx))
@@ -61,7 +73,7 @@ func (t *Tile) loadBC1Cache(idx int) ([]byte, bool) {
 // mechanism for exactly the tiles that need it most. A write failure is
 // non-fatal, same convention as Chunk.Fetch's own disk-cache write.
 func (t *Tile) saveBC1Cache(idx int, data []byte) {
-	if t.CacheDir == "" {
+	if t.CacheDir == "" || !bc1CacheEnabled.Load() {
 		return
 	}
 	if err := os.MkdirAll(t.CacheDir, 0o755); err != nil {

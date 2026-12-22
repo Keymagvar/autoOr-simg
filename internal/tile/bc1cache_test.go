@@ -184,8 +184,9 @@ func TestBuildMipmap_DoesNotPersistDegradedBuild(t *testing.T) {
 	const totalChunks = GridSize * GridSize
 	var blocked atomic.Bool
 	blocked.Store(true)
-	var served atomic.Int64
+	var served, started atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started.Add(1)
 		for blocked.Load() {
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -265,14 +266,28 @@ func TestBuildMipmap_DoesNotPersistDegradedBuild(t *testing.T) {
 	// for genuine CI slowness, well past perRequestTimeout's own 30s
 	// per-chunk bound (chunk.go) so a chunk that's going to fail outright
 	// has had time to actually do so.
+	//
+	// The target is every request that actually reached the server, not
+	// totalChunks: chunks still queued in fetchPool when BuildMipmap gave
+	// up are dropped without a network request (fetchOne's early
+	// `abandoned` check — the 2026-12-17 backlog-spiral fix), so only the
+	// ones already in flight at abandonment ever arrive. `started` stops
+	// growing once the pool has discarded the rest.
 	deadline := time.Now().Add(45 * time.Second)
-	for served.Load() < totalChunks {
-		if time.Now().After(deadline) {
-			t.Fatalf("only %d/%d chunk requests were ever served after unblocking — a real regression, not a timing fluke", served.Load(), totalChunks)
+	for {
+		s := started.Load()
+		time.Sleep(200 * time.Millisecond)
+		if s > 0 && s == started.Load() && served.Load() == s {
+			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d/%d started chunk requests were served after unblocking — a real regression, not a timing fluke", served.Load(), started.Load())
+		}
 	}
-	// served.Load() == totalChunks only confirms the server finished
+	if s := started.Load(); s > defaultFetchThreads {
+		t.Errorf("%d chunk requests reached the server for an abandoned build, want at most %d (the ones already in flight) — queued chunks were fetched anyway", s, defaultFetchThreads)
+	}
+	// served == started only confirms the server finished
 	// writing each response — each client goroutine still has to read the
 	// body and save_cache() to disk afterward, and then Windows itself
 	// has to finish settling that close before the directory genuinely

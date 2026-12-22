@@ -43,6 +43,62 @@
 </div>
 
 <main>
+  <section class="block" id="block-flight">
+    <h2 data-i18n="flight.heading">Flight</h2>
+    <div class="flight-grid">
+      <div class="map-wrap">
+        <canvas id="live-map" width="900" height="520"></canvas>
+        <div id="map-tooltip" class="map-tooltip hidden"></div>
+        <div class="map-legend">
+          <span><i class="sw st-queued"></i><span data-i18n="state.queued">queued</span></span>
+          <span><i class="sw st-building"></i><span data-i18n="state.building">building mesh</span></span>
+          <span><i class="sw st-ready"></i><span data-i18n="state.ready">ready</span></span>
+          <span><i class="sw st-none"></i><span data-i18n="state.none">no source DSF</span></span>
+          <span><i class="sw st-failed"></i><span data-i18n="state.failed">failed</span></span>
+          <span><i class="sw st-window"></i><span data-i18n="state.window">X-Plane loaded area</span></span>
+          <span><i class="sw st-route"></i><span data-i18n="state.route">flight plan (pre-built)</span></span>
+        </div>
+        <div class="route-bar">
+          <span class="route-label" data-i18n="route.label">Flight plan</span>
+          <select id="route-select" aria-label="Saved flight plans"></select>
+          <button id="btn-route-load" data-i18n="route.load">Load</button>
+          <label class="file-btn"><input id="route-file" type="file" accept=".fms" hidden><span data-i18n="route.upload">Upload .fms</span></label>
+          <button id="btn-route-clear" data-i18n="route.clear">Clear</button>
+          <span id="route-info" class="hint"></span>
+        </div>
+      </div>
+      <div class="flight-readouts">
+        <div class="readout-head">
+          <span id="xp-lamp" class="dot"></span>
+          <span id="xp-status" data-i18n="flight.xp_waiting">waiting for X-Plane</span>
+        </div>
+        <div class="reload-row">
+          <button id="btn-reload" data-i18n="flight.reload">Reload scenery in X-Plane</button>
+          <span id="reload-info" class="hint"></span>
+        </div>
+        <div class="stat-row"><span data-i18n="flight.position">Position</span><span id="ro-pos">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.square">Square</span><span id="ro-square">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.alt">Altitude</span><span id="ro-alt">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.agl">Height above ground</span><span id="ro-agl">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.gs">Ground speed</span><span id="ro-gs">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.track">Track</span><span id="ro-trk">-</span></div>
+        <h3 data-i18n="flight.squares_heading">Squares (1°)</h3>
+        <div class="stat-row"><span data-i18n="state.ready">ready</span><span id="ro-sq-ready">-</span></div>
+        <div class="stat-row"><span data-i18n="state.building">building mesh</span><span id="ro-sq-building">-</span></div>
+        <div class="stat-row"><span data-i18n="state.queued">queued</span><span id="ro-sq-queued">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.other">no source / failed</span><span id="ro-sq-other">-</span></div>
+        <h3 data-i18n="flight.textures_heading">Textures (4096 px)</h3>
+        <div class="tex-bar"><div id="tex-bar-fill"></div></div>
+        <div class="stat-row"><span data-i18n="flight.tex_done">built / needed</span><span id="ro-tex-done">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.tex_active">downloading now</span><span id="ro-tex-busy">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.tex_queue">waiting</span><span id="ro-tex-queued">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.tex_low">low detail, sharpened when near</span><span id="ro-tex-low">-</span></div>
+        <div class="stat-row"><span data-i18n="flight.tex_session">built this session</span><span id="ro-tex-session">-</span></div>
+        <span id="live-error" class="hint live-error hidden"></span>
+      </div>
+    </div>
+  </section>
+
   <section class="block" id="block-setup">
     <h2 data-i18n="setup.heading">Setup</h2>
     <label class="setup-path-field">
@@ -53,15 +109,7 @@
         <button type="button" class="browse-btn" data-target="cfg-xplane_path" data-i18n="setup.browse">Browse…</button>
       </div>
       <span id="detect-xplane-status" class="hint detect-status hidden"></span>
-      <span class="hint" data-i18n-html="setup.xplane_hint">The X-Plane root folder itself — the one that directly contains <code>Custom Scenery</code>, not that folder. Example: <code>.../Steam/steamapps/common/X-Plane 12</code>.</span>
-    </label>
-    <label class="setup-path-field">
-      <span data-i18n="setup.scenery_label">Scenery install dir</span>
-      <div class="path-row">
-        <input id="cfg-scenery_path" type="text">
-        <button type="button" class="browse-btn" data-target="cfg-scenery_path" data-i18n="setup.browse">Browse…</button>
-      </div>
-      <span class="hint" data-i18n-html="setup.scenery_hint">A dedicated folder for autoOr-simg's own packages — commonly <code>&lt;X-Plane path&gt;/Custom Scenery/z_autoortho</code>. autoOr-simg installs/uninstalls everything under this folder, so give it one of its own rather than reusing a folder with other content.</span>
+      <span class="hint" data-i18n-html="setup.xplane_hint">The folder that directly contains <code>Custom Scenery</code>.</span>
     </label>
     <label class="setup-path-field">
       <span data-i18n="setup.cache_label">Image cache dir</span>
@@ -69,20 +117,14 @@
         <input id="cfg-cache_dir" type="text">
         <button type="button" class="browse-btn" data-target="cfg-cache_dir" data-i18n="setup.browse">Browse…</button>
       </div>
-      <span class="hint" data-i18n-html="setup.cache_hint">Decoded/compressed tile cache, read on every texture request — pick a fast local drive (SSD) with room to grow toward the cache size limit below. Default: <code>~/.autoortho-data/cache</code>.</span>
+      <span class="hint" data-i18n-html="setup.cache_hint">Downloaded imagery, reused when a texture is built again. Use a fast local drive.</span>
     </label>
-    <label class="setup-path-field">
-      <span data-i18n="setup.download_label">Temp download dir</span>
-      <div class="path-row">
-        <input id="cfg-download_dir" type="text">
-        <button type="button" class="browse-btn" data-target="cfg-download_dir" data-i18n="setup.browse">Browse…</button>
-      </div>
-      <span class="hint" data-i18n-html="setup.download_hint">Scratch space for in-progress scenery downloads — needs roughly 2x the download size free temporarily (checked before each install starts). Default: <code>~/.autoortho-data/downloads</code>.</span>
-    </label>
-    <label>
+    <label class="inline-field">
       <span data-i18n="setup.cache_size_label">Cache size (GB)</span>
-      <input id="cfg-file_cache_size_gb" type="number" min="10" step="5">
-      <button id="btn-clean-cache" data-i18n="setup.clean_cache">Clean Cache</button>
+      <span class="path-row">
+        <input id="cfg-file_cache_size_gb" type="number" min="2" step="5">
+        <button id="btn-clean-cache" data-i18n="setup.clean_cache">Clean Cache</button>
+      </span>
     </label>
     <label class="checkbox">
       <input id="cfg-auto_open_ui" type="checkbox">
@@ -90,73 +132,77 @@
     </label>
   </section>
 
-  <section class="block" id="block-zoom">
-    <h2 data-i18n="zoom.heading">Zoom &amp; quality</h2>
+  <section class="block" id="block-live">
+    <h2 data-i18n="live.heading">Imagery &amp; generator</h2>
     <label>
-      <span data-i18n="zoom.maptype_label">Map type override</span>
+      <span data-i18n="live.maptype_label">Imagery provider</span>
       <select id="cfg-maptype_override"></select>
     </label>
     <label>
-      <span data-i18n="zoom.minzoom_label">Min zoom</span>
-      <span class="hint" data-i18n="zoom.minzoom_hint">(floor, not a ceiling — never raises quality above what the provider serves)</span>
-      <select id="cfg-min_zoom"></select>
+      <span data-i18n="live.zoom_label">Texture zoom</span>
+      <span class="hint" data-i18n="live.zoom_hint">(16 ≈ 2.4 m per pixel, one 4096 px texture ≈ 10 km; each level up is 4x the downloads and disk)</span>
+      <select id="cfg-texture_zoom"></select>
     </label>
     <label>
-      <span data-i18n="zoom.maxzoom_label">Max zoom</span>
-      <span class="hint" data-i18n="zoom.maxzoom_hint">(ceiling — caps the sharpest imagery ever fetched, to save disk space and bandwidth; "No cap" leaves this limit disabled)</span>
-      <select id="cfg-max_zoom"></select>
-      <span id="maxzoom-warning" class="hint maxzoom-warning hidden" data-i18n="zoom.maxzoom_warning">⚠ Below 18, dense areas (cities, airports) will look noticeably blocky — this caps them far harder than open countryside at the same setting.</span>
-    </label>
-    <label>
-      <span data-i18n="zoom.perfmode_label">Performance mode</span>
-      <span class="hint" data-i18n="zoom.perfmode_hint">(how early to trade sharpness for speed when many tiles want full detail at once — e.g. a dense city or a wide view; takes effect immediately)</span>
-      <select id="cfg-performance_mode">
-        <option value="quality" data-i18n="zoom.perfmode_quality">Quality</option>
-        <option value="balanced" data-i18n="zoom.perfmode_balanced">Balanced</option>
-        <option value="speed" data-i18n="zoom.perfmode_speed">Speed</option>
+      <span data-i18n="live.textures_label">Textures</span>
+      <select id="cfg-textures">
+        <option value="full" data-i18n="live.textures_full">Download imagery</option>
+        <option value="neutral" data-i18n="live.textures_neutral">Grey placeholders only (mesh test)</option>
       </select>
     </label>
+    <label>
+      <span data-i18n="live.ring_label">Squares built beyond X-Plane's area</span>
+      <span class="hint" data-i18n="live.ring_hint">(X-Plane keeps about 4x3 squares loaded; this many more on every side are prepared ahead, plus about 10 minutes along the track)</span>
+      <input id="cfg-ring" type="number" min="0" max="3">
+    </label>
+    <label>
+      <span data-i18n="live.square_workers_label">Squares built at once</span>
+      <input id="cfg-square_workers" type="number" min="1" max="8">
+    </label>
+    <label>
+      <span data-i18n="live.texture_workers_label">Textures built at once</span>
+      <input id="cfg-texture_workers" type="number" min="1" max="32">
+    </label>
+    <label>
+      <span data-i18n="live.fetch_threads_label">Download threads</span>
+      <span class="hint" data-i18n="live.fetch_threads_hint">(one shared pool of parallel imagery requests)</span>
+      <input id="cfg-fetch_threads" type="number" min="1" max="256">
+    </label>
+    <label>
+      <span data-i18n="live.scenery_budget_label">Scenery budget (GB)</span>
+      <span class="hint" data-i18n="live.scenery_budget_hint">(photo textures written into the packs; farthest ones are freed first)</span>
+      <input id="cfg-scenery_budget_gb" type="number" min="5" step="5">
+    </label>
+    <label>
+      <span data-i18n="live.min_free_label">Keep free on disk (GB)</span>
+      <span class="hint" data-i18n="live.min_free_hint">(below this, all downloads and building pause)</span>
+      <input id="cfg-min_free_gb" type="number" min="2" step="1">
+    </label>
     <label class="checkbox">
-      <input id="cfg-disable_coarse_fallback" type="checkbox">
-      <span data-i18n="zoom.coarsefallback_label">Disable blurry fallback for slow/missing tiles</span>
-      <span class="hint" data-i18n="zoom.coarsefallback_hint">(when off, a slow or failed chunk is shown as a blurry stand-in from a coarser cached zoom level instead of a flat color patch — looks like soft-focus over land, can look washed-out/dirty over water; takes effect immediately)</span>
+      <input id="cfg-auto_start" type="checkbox">
+      <span data-i18n="live.auto_start_label">Start live mode when the app starts</span>
     </label>
-    <label>
-      <span data-i18n="zoom.maxwait_label">Max wait (seconds per chunk fetch)</span>
-      <input id="cfg-maxwait" type="number" min="0" step="0.1">
+    <label class="checkbox">
+      <input id="cfg-auto_reload" type="checkbox">
+      <span data-i18n="live.auto_reload_label">Reload X-Plane's scenery once when it connected before its area was built</span>
     </label>
-    <label>
-      <span data-i18n="zoom.maxbuilds_label">Max concurrent tile builds</span>
-      <span class="hint" data-i18n="zoom.maxbuilds_hint">(memory budget, not network — takes effect on next restart)</span>
-      <input id="cfg-max_concurrent_builds" type="number" min="1">
-    </label>
-    <label>
-      <span data-i18n="zoom.fetchthreads_label">Chunk fetch threads</span>
-      <span class="hint" data-i18n="zoom.fetchthreads_hint">(one shared pool every tile's chunk fetches compete through fairly, process-wide; takes effect on next restart)</span>
-      <input id="cfg-fetch_threads" type="number" min="1">
-    </label>
-    <label>
-      <span data-i18n="zoom.maxopentiles_label">Max open tiles</span>
-      <span class="hint" data-i18n="zoom.maxopentiles_hint">(memory budget — tiles opened past this serve a cheap placeholder instead of a full build)</span>
-      <input id="cfg-max_open_tiles" type="number" min="1">
-    </label>
+    <span class="hint" data-i18n="live.apply_hint">Saved changes apply the next time live mode starts (Stop, then Run).</span>
   </section>
 
-  <div class="col-stack">
-    <section class="block" id="block-stats">
-      <h2 data-i18n="stats.heading">Stats</h2>
-      <div class="stat-row"><span data-i18n="stats.cached_tiles">Cached tiles</span><span id="stat-cached_tiles">-</span></div>
-      <div class="stat-row"><span data-i18n="stats.open_tiles">Open tiles</span><span id="stat-open_tiles">-</span></div>
-      <div class="stat-row"><span data-i18n="stats.process_memory">Process memory</span><span id="stat-rss">-</span></div>
-      <div class="stat-row"><span data-i18n="stats.active_mounts">Active mounts</span><span id="stat-mounts">-</span></div>
-    </section>
-
-    <section class="block" id="block-scenery">
-      <h2 data-i18n="scenery.heading">Scenery</h2>
-      <button id="btn-refresh-regions" data-i18n="scenery.refresh">Refresh</button>
-      <div id="regions"></div>
-    </section>
-  </div>
+  <section class="block" id="block-stats">
+    <h2 data-i18n="stats.heading">Stats</h2>
+    <div class="stat-row"><span data-i18n="stats.process_memory">Process memory</span><span id="stat-rss">-</span></div>
+    <span id="disk-paused" class="hint live-error hidden"></span>
+    <div class="stat-row"><span data-i18n="stats.cache_use">Image cache</span><span id="stat-cache">-</span></div>
+    <div class="tex-bar"><div id="cache-bar-fill"></div></div>
+    <div class="stat-row"><span data-i18n="stats.scenery_use">Scenery textures</span><span id="stat-scenery">-</span></div>
+    <div class="tex-bar"><div id="scenery-bar-fill"></div></div>
+    <div class="stat-row"><span data-i18n="stats.free">Free disk</span><span id="stat-free">-</span></div>
+    <div class="stat-row"><span data-i18n="stats.freed">Freed this session</span><span id="stat-freed">-</span></div>
+    <span id="disk-horizon" class="hint hidden"></span>
+    <div class="stat-row"><span data-i18n="stats.packs">Scenery packs</span><span id="stat-pack" class="path-val">-</span></div>
+    <span class="hint" data-i18n-html="stats.packs_hint">Listed at the end of <code>scenery_packs.ini</code>. The first time the packs are created, restart X-Plane once.</span>
+  </section>
 
   <section class="block" id="block-log">
     <h2 data-i18n="log.heading">Log</h2>

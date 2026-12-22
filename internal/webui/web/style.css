@@ -1,51 +1,76 @@
+/* B612 — Airbus's open-source cockpit display typeface, bundled under the
+   SIL Open Font License (fonts/B612-OFL.txt) so the page renders the same
+   offline and without any third-party font request. */
+@font-face { font-family: "B612"; src: url("fonts/B612-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "B612"; src: url("fonts/B612-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "B612 Mono"; src: url("fonts/B612Mono-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "B612 Mono"; src: url("fonts/B612Mono-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+
+/* Dark theme follows civil glass-cockpit color conventions (Airbus ECAM /
+   Boeing EICAS): cyan marks anything interactive or selected, and green /
+   amber / red are reserved strictly for status (normal / caution /
+   warning), never used decoratively. Magenta is the FMS/managed color,
+   used here only for inline code. */
 :root {
   color-scheme: dark;
-  --bg: #121212;
-  --panel: #1c1c1c;
-  --border: #333;
-  --text: #e8e8e8;
-  --muted: #999;
-  --accent: #d98c2b;
-  --accent-contrast: #1a1206;
-  --danger: #c0392b;
-  --ok: #4caf50;
-  --bad: #c0392b;
-  --warn: #d9a62b;
-  --warn-contrast: #1a1206;
-  --input-bg: #0f0f0f;
-  --btn-bg: #2a2a2a;
-  --log-bg: #0a0a0a;
-  --error-text: #ff8a80;
-  --error-bg-weak: rgba(255, 138, 128, 0.12);
-  --code-color: #c9a06a;
-  --overlay-bg: rgba(0, 0, 0, 0.6);
+  --bg: #0a111c;
+  --panel: #111a28;
+  --panel-raised: #172234;
+  --border: #23324a;
+  --text: #e4ebf3;
+  --muted: #8796ab;
+  --heading: #f2f6fa;
+  --accent: #33d1e6;
+  --accent-contrast: #04161b;
+  --danger: #ff4f4f;
+  --ok: #2fd173;
+  --ok-contrast: #03190c;
+  --bad: #ff4f4f;
+  --warn: #ffb020;
+  --warn-contrast: #1f1400;
+  --input-bg: #070c14;
+  --btn-bg: #1a2638;
+  --btn-bg-top: #213047;
+  --btn-shadow: rgba(0, 0, 0, 0.55);
+  --log-bg: #060a11;
+  --error-text: #ff7a7a;
+  --error-bg-weak: rgba(255, 79, 79, 0.10);
+  --code-color: #e468e4;
+  --overlay-bg: rgba(2, 6, 12, 0.7);
+  --lamp-off: #1b2636;
 }
 
-/* Light theme — applied by the header's Light/Dark buttons (app.js's
-   setTheme), which set data-theme on <html>. Defaults above stay dark-
-   first since that was this page's original design; this block is the
-   complete light palette, not just a couple of overrides. */
+/* Light theme — applied by the Settings Light/Dark buttons, which set
+   data-theme on <html>. Modeled on aeronautical chart paper: cool white
+   stock, navy ink, ICAO chart blue for interactive elements, magenta (the
+   VFR sectional route color) for code. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f2ee;
-  --panel: #ffffff;
-  --border: #ddd6cc;
-  --text: #1c1a16;
-  --muted: #6b6558;
-  --accent: #a85d0f;
-  --accent-contrast: #fff6ea;
-  --danger: #b0291a;
-  --ok: #2e7d32;
-  --bad: #b0291a;
-  --warn: #a85d0f;
-  --warn-contrast: #fff6ea;
-  --input-bg: #faf8f4;
-  --btn-bg: #ece7dd;
-  --log-bg: #f0ede6;
-  --error-text: #b0291a;
-  --error-bg-weak: rgba(176, 41, 26, 0.10);
-  --code-color: #8a5a20;
-  --overlay-bg: rgba(60, 50, 30, 0.35);
+  --bg: #e9edf2;
+  --panel: #fbfcfd;
+  --panel-raised: #ffffff;
+  --border: #c3cdd8;
+  --text: #0e2136;
+  --muted: #536378;
+  --heading: #0a1a2c;
+  --accent: #0a5aa8;
+  --accent-contrast: #ffffff;
+  --danger: #c4231d;
+  --ok: #17864a;
+  --ok-contrast: #ffffff;
+  --bad: #c4231d;
+  --warn: #b26a00;
+  --warn-contrast: #ffffff;
+  --input-bg: #ffffff;
+  --btn-bg: #e3e9f0;
+  --btn-bg-top: #f4f7fa;
+  --btn-shadow: rgba(14, 33, 54, 0.18);
+  --log-bg: #f2f5f8;
+  --error-text: #c4231d;
+  --error-bg-weak: rgba(196, 35, 29, 0.08);
+  --code-color: #9a2690;
+  --overlay-bg: rgba(14, 33, 54, 0.35);
+  --lamp-off: #cfd7e0;
 }
 
 * { box-sizing: border-box; }
@@ -54,7 +79,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.4 system-ui, sans-serif;
+  font: 14px/1.45 "B612", "Segoe UI", system-ui, sans-serif;
 }
 
 header {
@@ -68,7 +93,13 @@ header {
   border-bottom: 1px solid var(--border);
 }
 
-header h1 { font-size: 18px; margin: 0; color: var(--accent); }
+header h1 {
+  font-size: 17px;
+  margin: 0;
+  color: var(--heading);
+  letter-spacing: 0.06em;
+  font-weight: 700;
+}
 
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand-logo { height: 32px; width: auto; display: block; }
@@ -121,33 +152,81 @@ header h1 { font-size: 18px; margin: 0; color: var(--accent); }
   line-height: 1;
 }
 
-.run-control { display: flex; align-items: center; gap: 10px; }
+.run-control { display: flex; align-items: center; gap: 8px; }
 
+/* Annunciator lamp: a small rectangular light rather than a round dot,
+   dark when off, lit with a soft glow when on. */
 .dot {
-  width: 10px; height: 10px; border-radius: 50%;
+  width: 16px; height: 9px; border-radius: 2px;
   background: var(--bad);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--bad) 60%, transparent);
   display: inline-block;
 }
-.dot.on { background: var(--ok); }
+.dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--ok) 70%, transparent);
+}
 
+/* Overhead-panel pushbuttons: squared-off with a small radius, a raised
+   bezel (light top edge, dark bottom), uppercase caption, and a pressed
+   state that sinks into the panel. */
 button {
-  background: var(--btn-bg);
+  background: linear-gradient(to bottom, var(--btn-bg-top), var(--btn-bg));
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 3px;
   padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px var(--btn-shadow);
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
-button:hover { border-color: var(--accent); }
-button.danger { border-color: var(--danger); color: var(--error-text); }
-button:disabled { opacity: 0.5; cursor: default; }
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
+    0 1px 2px var(--btn-shadow);
+}
+button:active:not(:disabled) {
+  background: var(--btn-bg);
+  box-shadow: inset 0 2px 3px var(--btn-shadow);
+  transform: translateY(1px);
+}
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: 0.45; cursor: default; }
+
+/* Guarded-switch styling for destructive actions: red caption plus a
+   hatched red/dark border band, like the guard over a cockpit cutoff. */
+button.danger {
+  color: var(--error-text);
+  border-color: var(--danger);
+  background:
+    linear-gradient(to bottom, var(--btn-bg-top), var(--btn-bg)) padding-box,
+    repeating-linear-gradient(45deg, var(--danger) 0 4px, transparent 4px 8px) border-box;
+  border: 2px solid transparent;
+}
+
+/* Run lights up green and Stop amber while they're the actionable button
+   (the other one is disabled by app.js's renderRunState). */
+#btn-run:not(:disabled) { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); }
+#btn-stop:not(:disabled) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
+
+/* Icon and language buttons keep the bezel but drop the caption styling. */
+.icon-btn, .lang-btn { text-transform: none; letter-spacing: 0; }
 
 /* #btn-save's own dirty/clean indicator — see app.js's markSaveDirty.
    Clean (nothing to save) reads as the same "all good" green as the
-   running-status dot; dirty (unsaved changes) reads as a clear "you need
-   to act" yellow, not the destructive red already used for danger buttons. */
-#btn-save.save-clean { background: var(--ok); color: #fff; border-color: var(--ok); }
-#btn-save.save-dirty { background: var(--warn); color: var(--warn-contrast); border-color: var(--warn); font-weight: 600; }
+   running-status lamp; dirty (unsaved changes) reads as an amber caution,
+   not the red already used for destructive buttons. */
+#btn-save.save-clean { background: var(--ok); color: var(--ok-contrast); border-color: var(--ok); }
+#btn-save.save-dirty { background: var(--warn); color: var(--warn-contrast); border-color: var(--warn); }
 
 /* 3 columns (Setup / Zoom & quality / Stats+Scenery stacked), Log full
    width below — sim rigs and VR users routinely run this on large or
@@ -164,14 +243,86 @@ main {
 .block {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 16px;
 }
-.block h2 { margin-top: 0; font-size: 15px; color: var(--accent); }
+/* Section titles in the style of ECAM system-page titles: uppercase,
+   letter-spaced, underlined, in the plain heading color rather than the
+   interactive accent. */
+.block h2 {
+  margin: 0 0 14px;
+  padding-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--heading);
+  border-bottom: 1px solid var(--border);
+}
 
 .col-stack { display: flex; flex-direction: column; gap: 16px; }
 
 #block-log { grid-column: 1 / -1; }
+#block-flight { grid-column: 1 / -1; }
+
+/* Flight block: live map on the left, readouts on the right. */
+.flight-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .flight-grid { grid-template-columns: 1fr; } }
+.map-wrap { position: relative; }
+#live-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 900 / 520;
+  background: var(--log-bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: crosshair;
+}
+.map-tooltip {
+  position: absolute;
+  pointer-events: none;
+  background: var(--panel-raised);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre;
+  z-index: 5;
+}
+.map-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+.map-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.map-legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--border); }
+.sw.st-queued { background: #5b6b82; }
+.sw.st-building { background: var(--warn); }
+.sw.st-ready { background: var(--ok); }
+.sw.st-none { background: transparent; border-style: dashed; }
+.sw.st-failed { background: var(--bad); }
+.sw.st-window { background: transparent; border: 2px solid var(--accent); }
+.sw.st-route { background: transparent; border: 2px dashed #d66bd6; }
+.route-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.route-bar select { max-width: 320px; }
+.route-label { font-weight: 600; }
+.file-btn { cursor: pointer; display: inline-flex; }
+.file-btn span { padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; }
+.file-btn:hover span { border-color: var(--accent); }
+#route-info { flex-basis: 100%; }
+.flight-readouts h3 {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.readout-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-weight: 600; }
+#xp-lamp.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.flight-readouts .stat-row span:last-child { font-family: "B612 Mono", ui-monospace, monospace; }
+.tex-bar { height: 8px; background: var(--input-bg); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; margin-bottom: 6px; }
+#tex-bar-fill { height: 100%; width: 0; background: var(--ok); transition: width 0.5s; }
+.live-error { color: var(--error-text); margin-top: 10px; }
+.map-tooltip.hidden, .live-error.hidden { display: none; }
+.path-val { font-size: 11px; word-break: break-all; text-align: right; max-width: 70%; }
 
 label {
   display: block;
@@ -186,12 +337,23 @@ label input, label select {
   background: var(--input-bg);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 3px;
   padding: 6px 8px;
+  font: inherit;
   font-size: 13px;
 }
+label input:focus, label select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+/* Numeric entries read like display readouts: monospaced, accent-colored. */
+label input[type="number"] {
+  font-family: "B612 Mono", ui-monospace, monospace;
+  color: var(--accent);
+}
 label.checkbox { display: flex; align-items: center; gap: 8px; }
-label.checkbox input { width: auto; display: inline; }
+label.checkbox input { width: auto; display: inline; accent-color: var(--accent); }
 
 .row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; line-height: 1.4; }
@@ -208,7 +370,7 @@ label.checkbox input { width: auto; display: inline; }
 .settings-box {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 20px;
   width: 420px;
   max-width: 90vw;
@@ -238,7 +400,7 @@ label.checkbox input { width: auto; display: inline; }
 .guide-box {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 20px;
   width: 560px;
   max-width: 90vw;
@@ -310,7 +472,7 @@ label.checkbox input { width: auto; display: inline; }
 .dirbrowser-box {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 16px;
   width: 520px;
   max-width: 90vw;
@@ -356,6 +518,12 @@ label.checkbox input { width: auto; display: inline; }
   display: flex; justify-content: space-between;
   padding: 6px 0; border-bottom: 1px solid var(--border);
 }
+.stat-row > span:first-child { color: var(--muted); font-size: 12px; }
+.stat-row > span:last-child {
+  font-family: "B612 Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--ok);
+}
 .stat-row:last-child { border-bottom: none; }
 
 #regions .region-row {
@@ -398,7 +566,7 @@ label.checkbox input { width: auto; display: inline; }
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 8px;
-  font-family: ui-monospace, monospace;
+  font-family: "B612 Mono", ui-monospace, monospace;
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-all;
@@ -413,7 +581,7 @@ label.checkbox input { width: auto; display: inline; }
 .confirm-box {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 20px;
   max-width: 360px;
 }
@@ -488,4 +656,62 @@ label.checkbox input { width: auto; display: inline; }
   right: 16px;
   border: 6px solid transparent;
   border-top-color: var(--panel);
+}
+
+#block-stats .tex-bar { margin: 2px 0 8px; }
+#cache-bar-fill, #scenery-bar-fill { height: 100%; width: 0; background: var(--ok); transition: width 0.5s; }
+#cache-bar-fill.warn, #scenery-bar-fill.warn { background: #d08a2a; }
+#disk-paused { display: block; margin: 0 0 8px; color: var(--error-text); font-weight: 600; }
+#disk-horizon.hidden, #disk-paused.hidden { display: none; }
+#route-file { display: none !important; }
+
+/* --- One-screen layout (wide screens): everything but the log fits a
+   1920x950 viewport. Flight left (map beside its readouts), generator
+   settings in the middle, Setup above Stats on the right. */
+.reload-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
+.reload-row button { padding: 4px 10px; font-size: 12px; }
+.reload-row .hint { margin-top: 0; }
+@media (max-width: 1499px) {
+  /* stacked: Flight full width above the settings, map capped */
+  .flight-grid { grid-template-columns: minmax(0, 720px) 300px; justify-content: start; }
+}
+@media (max-width: 1000px) { .flight-grid { grid-template-columns: 1fr; } }
+@media (min-width: 1500px) {
+  main {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "flight live setup" "flight live stats" "log log log";
+    gap: 12px;
+    padding: 12px 1.5vw;
+  }
+  #block-flight { grid-area: flight; align-self: stretch; }
+  #block-live { grid-area: live; align-self: stretch; }
+  #block-setup { grid-area: setup; }
+  #block-stats { grid-area: stats; align-self: stretch; }
+  #block-log { grid-area: log; }
+  .block { padding: 12px 14px; }
+  .block h2 { margin-bottom: 10px; }
+  .flight-grid { grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; }
+  .flight-readouts .stat-row, #block-stats .stat-row { padding: 3px 0; }
+  .flight-readouts h3 { margin: 8px 0 4px; }
+  .map-legend { gap: 4px 10px; }
+  .route-bar { gap: 6px; }
+  .route-bar select { max-width: 100%; flex: 1 1 160px; }
+  label { margin-bottom: 7px; }
+  /* settings: label left, input right, hint below */
+  #block-live label:not(.checkbox), #block-setup label.inline-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(110px, 46%);
+    column-gap: 10px;
+    align-items: center;
+  }
+  #block-live label:not(.checkbox) > span:first-child,
+  #block-setup label.inline-field > span:first-child { grid-column: 1; grid-row: 1; }
+  #block-live label:not(.checkbox) > input,
+  #block-live label:not(.checkbox) > select,
+  #block-setup label.inline-field > .path-row { grid-column: 2; grid-row: 1; margin-top: 0; }
+  #block-live label:not(.checkbox) > .hint { grid-column: 1 / -1; grid-row: 2; margin-top: 2px; font-size: 10.5px; }
+  label input, label select { padding: 4px 7px; }
+  #block-setup label.inline-field { grid-template-columns: minmax(0, 1fr) auto; }
+  #cfg-file_cache_size_gb { width: 72px; flex: none; }
+  .hint { line-height: 1.3; }
 }

@@ -3,7 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -18,44 +18,30 @@ import (
 )
 
 // fakeEngine is a minimal Engine good enough to prove the server's
-// command -> mutate -> broadcast pipeline (DESIGN.md §3) without any real
-// FUSE/lifecycle machinery — that's already proven end to end elsewhere
-// (internal/lifecycle, internal/fuse).
+// command -> mutate -> broadcast pipeline without the real generator.
 type fakeEngine struct {
-	mounts map[string]string // mount -> root
+	running bool
+	route   string
 }
 
-func (f *fakeEngine) Mount(ctx context.Context) ([]MountStatus, error) {
-	if f.mounts == nil {
-		f.mounts = map[string]string{}
-	}
-	f.mounts["/fake/mount"] = "/fake/root"
-	return f.MountStatuses(), nil
+func (f *fakeEngine) Start() error  { f.running = true; return nil }
+func (f *fakeEngine) Stop()         { f.running = false }
+func (f *fakeEngine) Running() bool { return f.running }
+func (f *fakeEngine) FlightPlans() (string, []PlanFile, error) {
+	return "/xp/Output/FMS plans", []PlanFile{{Name: "LOWI-LOWW.fms", Modified: 1}}, nil
 }
-func (f *fakeEngine) Stop() { f.mounts = map[string]string{} }
-func (f *fakeEngine) MountOne(ctx context.Context, root, mount string) (MountStatus, error) {
-	if f.mounts == nil {
-		f.mounts = map[string]string{}
+func (f *fakeEngine) LoadRoute(name string, content []byte) error {
+	if name == "" {
+		return errors.New("no name")
 	}
-	f.mounts[mount] = root
-	return MountStatus{Root: root, Mount: mount}, nil
-}
-func (f *fakeEngine) UnmountOne(mount string) error {
-	if _, ok := f.mounts[mount]; !ok {
-		return fmt.Errorf("not mounted: %s", mount)
-	}
-	delete(f.mounts, mount)
+	f.route = name
 	return nil
 }
-func (f *fakeEngine) MountStatuses() []MountStatus {
-	out := make([]MountStatus, 0, len(f.mounts))
-	for mount, root := range f.mounts {
-		out = append(out, MountStatus{Root: root, Mount: mount})
-	}
-	return out
+func (f *fakeEngine) ClearRoute()          { f.route = "" }
+func (f *fakeEngine) ReloadScenery() error { return errors.New("X-Plane is not connected") }
+func (f *fakeEngine) Live() LiveView {
+	return LiveView{Running: f.running, Squares: []SquareView{{Lat: 6, Lon: -76, State: "ready", Textures: 144}}}
 }
-func (f *fakeEngine) CachedTiles() int { return 3 }
-func (f *fakeEngine) OpenTiles() int   { return 2 }
 
 func newTestServer(t *testing.T) (srv *Server, cfg *config.Config, confPath string) {
 	t.Helper()
@@ -78,7 +64,7 @@ func newTestServer(t *testing.T) (srv *Server, cfg *config.Config, confPath stri
 	cfg.FlightData.WebUIPort = ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 
-	srv = New(cfg, &fakeEngine{}, nil)
+	srv = New(cfg, &fakeEngine{})
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -164,21 +150,21 @@ func TestWebUI_ConnectGetsFullSnapshotFirst(t *testing.T) {
 // a command, not a local state change": the server performs the real
 // Mount, then broadcasts the actual resulting state back — not an echo of
 // what the client asked for.
-func TestWebUI_MountCommandBroadcastsServerState(t *testing.T) {
+func TestWebUI_StartCommandBroadcastsServerState(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	conn := dialWS(t, srv)
 	readEvent(t, conn) // initial snapshot
 
-	if err := conn.WriteJSON(map[string]any{"action": "mount"}); err != nil {
-		t.Fatalf("writing mount command: %v", err)
+	if err := conn.WriteJSON(map[string]any{"action": "start"}); err != nil {
+		t.Fatalf("writing start command: %v", err)
 	}
 	e := readEvent(t, conn)
-	if e.Type != "mount_state_changed" {
-		t.Fatalf("event type = %q, want mount_state_changed", e.Type)
+	if e.Type != "run_state_changed" {
+		t.Fatalf("event type = %q, want run_state_changed", e.Type)
 	}
 	data, _ := json.Marshal(e.Data)
 	if !strings.Contains(string(data), `"running":true`) {
-		t.Fatalf("mount_state_changed did not report running:true: %s", data)
+		t.Fatalf("run_state_changed did not report running:true: %s", data)
 	}
 
 	if err := conn.WriteJSON(map[string]any{"action": "stop"}); err != nil {
@@ -187,7 +173,7 @@ func TestWebUI_MountCommandBroadcastsServerState(t *testing.T) {
 	e = readEvent(t, conn)
 	data, _ = json.Marshal(e.Data)
 	if !strings.Contains(string(data), `"running":false`) {
-		t.Fatalf("mount_state_changed after stop did not report running:false: %s", data)
+		t.Fatalf("run_state_changed after stop did not report running:false: %s", data)
 	}
 }
 
@@ -201,14 +187,14 @@ func TestWebUI_TwoTabsSeeTheSameBroadcast(t *testing.T) {
 	readEvent(t, connA)
 	readEvent(t, connB)
 
-	if err := connA.WriteJSON(map[string]any{"action": "mount"}); err != nil {
-		t.Fatalf("writing mount command: %v", err)
+	if err := connA.WriteJSON(map[string]any{"action": "start"}); err != nil {
+		t.Fatalf("writing start command: %v", err)
 	}
 
 	for _, conn := range []*websocket.Conn{connA, connB} {
 		e := readEvent(t, conn)
-		if e.Type != "mount_state_changed" {
-			t.Fatalf("event type = %q, want mount_state_changed", e.Type)
+		if e.Type != "run_state_changed" {
+			t.Fatalf("event type = %q, want run_state_changed", e.Type)
 		}
 	}
 }
@@ -224,17 +210,18 @@ func TestWebUI_SaveConfigPersistsToDisk(t *testing.T) {
 	cmd := map[string]any{
 		"action": "save_config",
 		"data": map[string]any{
-			"xplane_path":           cfg.Paths.XplanePath,
-			"scenery_path":          cfg.Paths.SceneryPath,
-			"cache_dir":             newCache,
-			"download_dir":          cfg.Paths.DownloadDir,
-			"file_cache_size_gb":    99,
-			"maptype_override":      "EOX",
-			"min_zoom":              13,
-			"max_zoom":              15,
-			"maxwait":               0.8,
-			"max_concurrent_builds": 4,
-			"auto_open_ui":          true,
+			"xplane_path":        cfg.Paths.XplanePath,
+			"cache_dir":          newCache,
+			"file_cache_size_gb": 99,
+			"maptype_override":   "EOX",
+			"fetch_threads":      24,
+			"texture_zoom":       17,
+			"textures":           "neutral",
+			"square_workers":     3,
+			"texture_workers":    6,
+			"ring":               2,
+			"auto_start":         false,
+			"auto_open_ui":       true,
 		},
 	}
 	if err := conn.WriteJSON(cmd); err != nil {
@@ -255,8 +242,10 @@ func TestWebUI_SaveConfigPersistsToDisk(t *testing.T) {
 	if !strings.Contains(string(raw), "maptype_override = EOX") {
 		t.Fatalf("saved config file missing updated maptype_override:\n%s", raw)
 	}
-	if !strings.Contains(string(raw), "max_zoom = 15") {
-		t.Fatalf("saved config file missing updated max_zoom:\n%s", raw)
+	for _, want := range []string{"texture_zoom = 17", "textures = neutral", "ring = 2", "auto_start = False"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("saved config file missing %q:\n%s", want, raw)
+		}
 	}
 }
 
@@ -283,7 +272,32 @@ func TestWebUI_UnknownCommandReportsErrorNotCrash(t *testing.T) {
 func TestWebUI_APIStateMatchesSnapshot(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	snap := srv.state.Snapshot()
-	if snap.Config.CacheDir == "" {
-		t.Fatalf("snapshot config looks empty: %+v", snap.Config)
+	if snap.Config.CacheDir == "" || len(snap.Live.Squares) != 1 {
+		t.Fatalf("snapshot looks empty: %+v", snap)
+	}
+}
+
+func TestWebUI_FlightPlanCommands(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	conn := dialWS(t, srv)
+	readEvent(t, conn) // initial snapshot
+
+	conn.WriteJSON(map[string]any{"action": "route_list"})
+	e := readEvent(t, conn)
+	data, _ := json.Marshal(e.Data)
+	if e.Type != "flight_plans" || !strings.Contains(string(data), "LOWI-LOWW.fms") {
+		t.Fatalf("route_list: %s %s", e.Type, data)
+	}
+	conn.WriteJSON(map[string]any{"action": "route_load", "data": map[string]any{"name": "LOWI-LOWW.fms"}})
+	if e := readEvent(t, conn); e.Type != "route_changed" {
+		t.Fatalf("route_load: %s", e.Type)
+	}
+	conn.WriteJSON(map[string]any{"action": "route_load", "data": map[string]any{"name": ""}})
+	if e := readEvent(t, conn); e.Type != "error" {
+		t.Fatalf("bad route_load gave %s, want error", e.Type)
+	}
+	conn.WriteJSON(map[string]any{"action": "route_clear"})
+	if e := readEvent(t, conn); e.Type != "route_changed" {
+		t.Fatalf("route_clear: %s", e.Type)
 	}
 }

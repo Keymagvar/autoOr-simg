@@ -15,17 +15,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
-
-	"autoOr-simg/internal/tile"
 
 	"github.com/gorilla/websocket"
 
 	"autoOr-simg/internal/config"
 	"autoOr-simg/internal/logging"
-	"autoOr-simg/internal/scenery"
 )
 
 //go:embed web
@@ -34,11 +29,10 @@ var webFS embed.FS
 // Server is the net/http + WebSocket server DESIGN.md §3 describes,
 // bound to loopback only by default (§10).
 type Server struct {
-	cfg        *config.Config
-	engine     Engine
-	sceneryMgr *scenery.Manager
-	state      *AppState
-	log        *slog.Logger
+	cfg    *config.Config
+	engine Engine
+	state  *AppState
+	log    *slog.Logger
 
 	httpSrv  *http.Server
 	upgrader websocket.Upgrader
@@ -54,21 +48,18 @@ type Server struct {
 	restartRequested  chan struct{}
 }
 
-// New builds a Server. confFile is the path config.Config was loaded from
-// (needed again here so Save-from-the-UI writes back to the same file).
-// sceneryMgr may be nil if no scenery.Manager could be constructed (the
-// Scenery block then reports no regions rather than failing startup).
-func New(cfg *config.Config, engine Engine, sceneryMgr *scenery.Manager) *Server {
+// New builds a Server over cfg (saved back to its own file by the
+// dashboard's Save) and the live engine.
+func New(cfg *config.Config, engine Engine) *Server {
 	state := NewAppState(cfg, engine)
 	logging.AddSink(state)
 
 	return &Server{
-		cfg:        cfg,
-		engine:     engine,
-		sceneryMgr: sceneryMgr,
-		state:      state,
-		log:        logging.For("webui"),
-		upgrader:   websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024},
+		cfg:      cfg,
+		engine:   engine,
+		state:    state,
+		log:      logging.For("webui"),
+		upgrader: websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 1024},
 		// Buffered so a handler never blocks trying to signal shutdown.
 		shutdownRequested: make(chan struct{}, 1),
 		restartRequested:  make(chan struct{}, 1),
@@ -121,8 +112,6 @@ func (s *Server) Run(ctx context.Context) error {
 
 	s.httpSrv = &http.Server{Addr: s.Addr(), Handler: mux}
 
-	s.refreshRegions(ctx) // best-effort initial Scenery-block population
-
 	ln, err := net.Listen("tcp", s.Addr())
 	if err != nil {
 		return fmt.Errorf("webui: listening on %s: %w", s.Addr(), err)
@@ -150,7 +139,7 @@ func (s *Server) Run(ctx context.Context) error {
 			}
 			return nil
 		case <-ticker.C:
-			s.state.broadcastStats()
+			s.state.broadcastTick()
 		}
 	}
 }
@@ -197,7 +186,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
-			s.log.Info("websocket disconnected", "err", err)
+			s.log.Debug("websocket disconnected", "err", err)
 			<-writeErr
 			return
 		}
@@ -215,14 +204,12 @@ type command struct {
 	Data   json.RawMessage `json:"data,omitempty"`
 }
 
-// handleCommand is DESIGN.md §3's "every control sends a command, not a
-// local state change" — each case performs the real action, mutates
-// AppState, then broadcasts; it never writes a response back to just the
-// caller.
+// handleCommand performs each control's real action, then broadcasts the
+// result to every tab; it never answers just the caller.
 func (s *Server) handleCommand(ctx context.Context, cmd command) {
 	switch cmd.Action {
-	case "mount":
-		s.doMount(ctx)
+	case "start", "mount": // "mount": older pages
+		s.doStart()
 	case "stop":
 		s.doStop()
 	case "shutdown":
@@ -233,124 +220,34 @@ func (s *Server) handleCommand(ctx context.Context, cmd command) {
 		s.doSaveConfig(cmd.Data)
 	case "clean_cache":
 		s.doCleanCache()
-	case "install_region":
-		var payload struct {
-			ID string `json:"id"`
+	case "reload_scenery":
+		if err := s.engine.ReloadScenery(); err != nil {
+			s.state.broadcastError(fmt.Sprintf("reload scenery: %v", err))
 		}
-		if err := json.Unmarshal(cmd.Data, &payload); err != nil || payload.ID == "" {
-			s.state.broadcastError("install_region: missing region id")
-			return
-		}
-		// Use baseCtx, not the WS request's ctx: this goroutine must
-		// survive the browser tab reloading or closing (see baseCtx's
-		// doc comment).
-		go s.doInstallRegion(s.baseCtx, payload.ID)
-	case "refresh_regions":
-		go s.refreshRegions(s.baseCtx)
-	case "verify_region":
-		var payload struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(cmd.Data, &payload); err != nil || payload.ID == "" {
-			s.state.broadcastError("verify_region: missing region id")
-			return
-		}
-		go s.doVerifyRegion(payload.ID)
-	case "mount_region":
-		var payload struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(cmd.Data, &payload); err != nil || payload.ID == "" {
-			s.state.broadcastError("mount_region: missing region id")
-			return
-		}
-		go s.doMountRegion(s.baseCtx, payload.ID)
-	case "unmount_region":
-		var payload struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(cmd.Data, &payload); err != nil || payload.ID == "" {
-			s.state.broadcastError("unmount_region: missing region id")
-			return
-		}
-		go s.doUnmountRegion(payload.ID)
+	case "route_list":
+		s.doRouteList()
+	case "route_load":
+		s.doRouteLoad(cmd.Data)
+	case "route_clear":
+		s.engine.ClearRoute()
+		s.log.Info("flight plan cleared from the dashboard")
+		s.state.hub.broadcast(event{Type: "route_changed"})
 	default:
 		s.state.broadcastError(fmt.Sprintf("unknown action %q", cmd.Action))
 	}
 }
 
-func (s *Server) doMount(ctx context.Context) {
-	if _, err := s.engine.Mount(ctx); err != nil {
-		s.log.Error("mount requested from web UI failed", "err", err)
-		s.state.broadcastError(fmt.Sprintf("mount failed: %v", err))
+func (s *Server) doStart() {
+	if err := s.engine.Start(); err != nil {
+		s.log.Error("start requested from the dashboard failed", "err", err)
+		s.state.broadcastError(fmt.Sprintf("start failed: %v", err))
 	}
-	s.state.broadcastMountState()
-	s.state.refreshRegionMountFlags(s.engine)
+	s.state.broadcastRunState()
 }
 
 func (s *Server) doStop() {
 	s.engine.Stop()
-	s.state.broadcastMountState()
-	s.state.refreshRegionMountFlags(s.engine)
-}
-
-// sceneryMountFor finds the one config.SceneryMount matching a region id,
-// by the z_ao_<id> directory-naming convention internal/scenery's
-// installer uses for both its own staging dir (Root) and the X-Plane
-// Custom Scenery mountpoint (Mount) — see internal/scenery's zInstallDir
-// and config.ComputeDerived. Returns ok=false if the region isn't
-// installed (no matching entry in cfg.SceneryMounts yet).
-func sceneryMountFor(cfg *config.Config, id string) (config.SceneryMount, bool) {
-	dirName := "z_ao_" + id
-	for _, sm := range cfg.SceneryMounts {
-		if filepath.Base(sm.Root) == dirName {
-			return sm, true
-		}
-	}
-	return config.SceneryMount{}, false
-}
-
-// doMountRegion is the Scenery block's per-region "Mount" toggle (the
-// other half of doUnmountRegion) — mounts exactly one already-installed
-// region without touching any other currently-mounted one, unlike the
-// global doMount above.
-func (s *Server) doMountRegion(ctx context.Context, id string) {
-	s.state.mu.Lock()
-	sm, ok := sceneryMountFor(s.cfg, id)
-	s.state.mu.Unlock()
-	if !ok {
-		s.state.broadcastError(fmt.Sprintf("mount_region: region %q is not installed", id))
-		return
-	}
-
-	if _, err := s.engine.MountOne(ctx, sm.Root, sm.Mount); err != nil {
-		s.log.Error("mount_region failed", "region", id, "err", err)
-		s.state.broadcastError(fmt.Sprintf("mounting %s failed: %v", id, err))
-		return
-	}
-	s.state.broadcastMountState()
-	s.state.refreshRegionMountFlags(s.engine)
-}
-
-// doUnmountRegion is doMountRegion's sibling: unmounts exactly one region,
-// leaving every other currently-mounted region untouched — unlike the
-// global doStop above, which tears down everything.
-func (s *Server) doUnmountRegion(id string) {
-	s.state.mu.Lock()
-	sm, ok := sceneryMountFor(s.cfg, id)
-	s.state.mu.Unlock()
-	if !ok {
-		s.state.broadcastError(fmt.Sprintf("unmount_region: region %q is not installed", id))
-		return
-	}
-
-	if err := s.engine.UnmountOne(sm.Mount); err != nil {
-		s.log.Error("unmount_region failed", "region", id, "err", err)
-		s.state.broadcastError(fmt.Sprintf("unmounting %s failed: %v", id, err))
-		return
-	}
-	s.state.broadcastMountState()
-	s.state.refreshRegionMountFlags(s.engine)
+	s.state.broadcastRunState()
 }
 
 // RequestStop runs the same Stop action the web UI's own Stop button
@@ -374,7 +271,7 @@ func (s *Server) RequestShutdown() {
 // there is exactly one place that sequence lives, matching §4(c).
 func (s *Server) doShutdown() {
 	s.engine.Stop()
-	s.state.broadcastMountState()
+	s.state.broadcastRunState()
 	select {
 	case s.shutdownRequested <- struct{}{}:
 	default:
@@ -396,7 +293,7 @@ func (s *Server) RequestRestart() {
 // guaranteed sequence lives in exactly one place (cmd/autoortho/main.go).
 func (s *Server) doRestart() {
 	s.engine.Stop()
-	s.state.broadcastMountState()
+	s.state.broadcastRunState()
 	select {
 	case s.restartRequested <- struct{}{}:
 	default:
@@ -413,38 +310,35 @@ func (s *Server) doSaveConfig(data json.RawMessage) {
 	s.state.mu.Lock()
 	cfg := s.cfg
 	cfg.Paths.XplanePath = in.XplanePath
-	cfg.Paths.SceneryPath = in.SceneryPath
-	cfg.Paths.CacheDir = in.CacheDir
-	cfg.Paths.DownloadDir = in.DownloadDir
+	if in.CacheDir != "" {
+		cfg.Paths.CacheDir = in.CacheDir
+	}
 	cfg.Cache.FileCacheSizeGB = in.FileCacheSizeGB
 	cfg.AutoOrtho.MaptypeOverride = in.MaptypeOverride
-	cfg.AutoOrtho.MinZoom = in.MinZoom
-	cfg.AutoOrtho.MaxZoom = in.MaxZoom
-	cfg.AutoOrtho.MaxWait = in.MaxWait
-	cfg.AutoOrtho.MaxConcurrentBuilds = in.MaxConcurrentBuilds
-	// FetchThreads, like MaxConcurrentBuilds, sizes a fixed-capacity
-	// pool/channel created once when the Cacher starts (internal/tile's
-	// FetchPool / buildSem) — saving here persists it for the *next*
-	// restart, not live.
 	cfg.AutoOrtho.FetchThreads = in.FetchThreads
-	cfg.AutoOrtho.MaxOpenTiles = in.MaxOpenTiles
-	cfg.AutoOrtho.PerformanceMode = in.PerformanceMode
-	cfg.AutoOrtho.DisableCoarseFallback = in.DisableCoarseFallback
+	cfg.Live.TextureZoom = in.TextureZoom
+	cfg.Live.Textures = in.Textures
+	cfg.Live.SquareWorkers = in.SquareWorkers
+	cfg.Live.TextureWorkers = in.TextureWorkers
+	cfg.Live.Ring = in.Ring
+	cfg.Live.AutoStart = in.AutoStart
+	cfg.Live.AutoReload = in.AutoReload
+	cfg.Live.SceneryBudgetGB = in.SceneryBudgetGB
+	cfg.Live.MinFreeGB = in.MinFreeGB
 	cfg.General.AutoOpenUI = in.AutoOpenUI
+	err := cfg.ComputeDerived() // clamps values, creates folders
 	s.state.mu.Unlock()
-
+	if err != nil {
+		s.state.broadcastError(fmt.Sprintf("saving config: %v", err))
+		return
+	}
 	if err := cfg.Save(); err != nil {
 		s.state.broadcastError(fmt.Sprintf("saving config: %v", err))
 		return
 	}
-	// Apply live, not just on next restart: zoomDropForLoad reads its thresholds on
-	// every call, not once at Tile-creation time, so the very next
-	// saturated build picks up a changed performance mode immediately —
-	// no restart needed, unlike MaxConcurrentBuilds/FetchThreads above.
-	tile.SetPerformanceMode(cfg.AutoOrtho.PerformanceMode)
-	// Also live, not just on next restart — getBestCachedChunk reads
-	// disableCoarseFallback on every call, not once at Tile-creation time.
-	tile.SetDisableCoarseFallback(cfg.AutoOrtho.DisableCoarseFallback)
+	if s.engine.Running() {
+		s.log.Info("settings saved; Stop and Run to apply them to live mode")
+	}
 	s.state.broadcastConfigSaved()
 }
 
@@ -470,198 +364,32 @@ func (s *Server) doCleanCache() {
 	}()
 }
 
-// refreshRegions re-scans the scenery downloader's known regions (the Go
-// equivalent of config_ui.py's refresh_scenery()) and populates the
-// Scenery block.
-func (s *Server) refreshRegions(ctx context.Context) {
-	if s.sceneryMgr == nil {
-		return
-	}
-	if err := s.sceneryMgr.FindRegions(ctx); err != nil {
-		s.log.Warn("refreshing scenery region list failed", "err", err)
-		s.state.broadcastError(fmt.Sprintf("refreshing scenery list: %v", err))
-		return
-	}
-
-	views := make([]RegionView, 0, len(s.sceneryMgr.Regions))
-	for id, region := range s.sceneryMgr.Regions {
-		latest := region.GetLatestRelease()
-		if latest == nil {
-			continue
-		}
-		parseErr := latest.Parse(ctx, s.sceneryMgr.Client)
-		views = append(views, regionViewFrom(id, region, latest, parseErr))
-	}
-	s.state.setRegions(views)
-	s.state.refreshRegionMountFlags(s.engine)
-}
-
-// regionViewFrom builds one Scenery-block row from a region's already-known
-// local-install state plus whatever remote metadata Parse managed to fetch
-// (parseErr non-nil if it didn't). Split out from refreshRegions as a pure
-// function specifically so the real bug this once had — losing a region's
-// already-known Installed/LocalVersion the instant the *unrelated* remote
-// Parse() call failed (a GitHub rate limit, a timeout, a transient CDN
-// hiccup — nothing to do with whether the region is installed, which is a
-// purely local file read done once when the Region was constructed) — has
-// a regression test that doesn't depend on forcing a real network failure.
-func regionViewFrom(id string, region *scenery.Region, latest *scenery.Release, parseErr error) RegionView {
-	v := RegionView{ID: id, Name: id}
-	if region.LocalRel != nil {
-		v.Installed = true
-		v.LocalVersion = region.LocalRel.Ver
-		v.UpToDate = region.LocalRel.Ver == latest.Ver
-	}
-
-	if parseErr != nil {
-		v.Error = parseErr.Error()
-		return v
-	}
-
-	v.Name = latest.DisplayName
-	if v.Name == "" {
-		v.Name = id
-	}
-	v.LatestVersion = latest.Ver
-	v.SizeMB = float64(latest.TotalSize) / 1048576
-	v.UpToDate = region.LocalRel != nil && region.LocalRel.Ver == latest.Ver
-	return v
-}
-
-// doInstallRegion is config_ui.py's per-region "Install" button: downloads
-// and installs (or updates) one region, pushing live progress to every
-// connected tab as it goes.
-func (s *Server) doInstallRegion(ctx context.Context, id string) {
-	if s.sceneryMgr == nil {
-		s.state.broadcastError("install_region: no scenery manager available")
-		return
-	}
-	region, ok := s.sceneryMgr.Regions[id]
-	if !ok {
-		s.state.broadcastError(fmt.Sprintf("install_region: unknown region %q", id))
-		return
-	}
-
-	s.log.Info("scenery install starting", "region", id)
-
-	v := s.state.region(id)
-	v.Downloading = true
-	v.Error = ""
-	s.state.updateRegion(v)
-
-	ok2, err := region.InstallRelease(ctx, s.sceneryMgr.Client, "", func(p scenery.Progress) {
-		v := s.state.region(id)
-		v.Downloading = true
-		v.DownloadPercent = p.PercentDone
-		v.DownloadStatus = p.Status
-		v.Phase = p.Phase
-		v.PackageIndex = p.PackageIndex
-		v.PackageTotal = p.PackageTotal
-		s.state.updateRegion(v)
-	})
-
-	v.Downloading = false
-	if err != nil || !ok2 {
-		msg := "install failed"
-		if err != nil {
-			msg = err.Error()
-		}
-		v.Error = msg
-		v.Phase = "failed"
-		s.state.updateRegion(v)
-		if ctx.Err() != nil {
-			s.log.Warn("scenery install cancelled", "region", id, "ctx_err", ctx.Err(), "err", err)
-		} else {
-			s.log.Error("scenery install failed", "region", id, "err", err)
-		}
-		return
-	}
-
-	v.Phase = "done"
-	latest := region.GetLatestRelease()
-	if latest != nil {
-		v.Installed = true
-		v.LocalVersion = latest.Ver
-		v.UpToDate = true
-	}
-	s.state.updateRegion(v)
-
-	// Without this, a region downloaded mid-session never becomes
-	// mountable: runEngine.Mount loops over cfg.SceneryMounts, which was
-	// only ever computed once at process startup from whatever scenery
-	// existed then. Clicking Run afterward would silently do nothing —
-	// zero configured mounts, no error — even though the files are right
-	// there on disk. See ComputeDerived's own doc comment.
-	if err := s.cfg.ComputeDerived(); err != nil {
-		s.log.Error("failed to refresh scenery mounts after install", "region", id, "err", err)
-	}
-
-	// First-install plumbing a user would otherwise have to do by hand:
-	// make sure the mountpoint directory actually exists under X-Plane's
-	// Custom Scenery (it's also created lazily on actual mount, by
-	// internal/fuse's ensureMountpoint,
-	// but a user shouldn't have to mount first just to see the folder is
-	// there), and register it in scenery_packs.ini so X-Plane picks it up
-	// without a manual edit. Both are idempotent — safe on every install,
-	// not just the first; neither failure should block reporting the
-	// install itself as successful, since the scenery is genuinely
-	// installed either way.
-	s.state.mu.Lock()
-	sm, haveMount := sceneryMountFor(s.cfg, id)
-	customSceneryPath := s.cfg.XplaneCustomSceneryPath
-	s.state.mu.Unlock()
-	if haveMount {
-		if err := os.MkdirAll(sm.Mount, 0o755); err != nil {
-			s.log.Error("failed to create Custom Scenery mount directory after install", "region", id, "path", sm.Mount, "err", err)
-		}
-		if err := scenery.EnsureSceneryPackRegistered(customSceneryPath, filepath.Base(sm.Root)); err != nil {
-			s.log.Error("failed to register scenery pack in scenery_packs.ini", "region", id, "err", err)
-		}
-	}
-
-	s.log.Info("scenery installed from web UI", "region", id)
-}
-
-// doVerifyRegion is the "Verify" button: a point-in-time check that an
-// already-installed region's scenery directories are actually still on
-// disk. It's deliberately not a byte-level integrity check — the
-// downloaded zip is deleted after a successful install (Release.Cleanup),
-// so there's nothing left locally to checksum against; this only catches
-// "did something delete/move/empty out what I installed", not silent
-// in-place file corruption.
-func (s *Server) doVerifyRegion(id string) {
-	if s.sceneryMgr == nil {
-		s.state.broadcastError("verify_region: no scenery manager available")
-		return
-	}
-	region, ok := s.sceneryMgr.Regions[id]
-	if !ok {
-		s.state.broadcastError(fmt.Sprintf("verify_region: unknown region %q", id))
-		return
-	}
-	if region.LocalRel == nil {
-		s.state.broadcastError(fmt.Sprintf("verify_region: %q is not installed", id))
-		return
-	}
-
-	v := s.state.region(id)
-	v.Verifying = true
-	s.state.updateRegion(v)
-
-	ok2, message, err := region.LocalRel.VerifyInstalled()
-
-	v.Verifying = false
-	s.state.updateRegion(v)
-
-	name := v.Name
-	if name == "" {
-		name = id
-	}
+func (s *Server) doRouteList() {
+	dir, files, err := s.engine.FlightPlans()
+	data := map[string]any{"dir": dir, "files": files}
 	if err != nil {
-		s.log.Error("scenery verify errored", "region", id, "err", err)
-		s.state.broadcastVerifyResult(id, name, false, err.Error())
+		data["error"] = err.Error()
+	}
+	s.state.hub.broadcast(event{Type: "flight_plans", Data: data})
+}
+
+func (s *Server) doRouteLoad(raw json.RawMessage) {
+	var in struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		s.state.broadcastError(fmt.Sprintf("load flight plan: %v", err))
 		return
 	}
-	s.log.Info("scenery verified", "region", id, "ok", ok2, "message", message)
-	s.state.broadcastVerifyResult(id, name, ok2, message)
+	var content []byte
+	if in.Content != "" {
+		content = []byte(in.Content)
+	}
+	if err := s.engine.LoadRoute(in.Name, content); err != nil {
+		s.log.Error("flight plan not loaded", "file", in.Name, "err", err)
+		s.state.broadcastError(fmt.Sprintf("flight plan %s: %v", in.Name, err))
+		return
+	}
+	s.state.hub.broadcast(event{Type: "route_changed"})
 }

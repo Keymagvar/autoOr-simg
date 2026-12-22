@@ -117,3 +117,64 @@ func TestAbandonedFetchSkipsDecode(t *testing.T) {
 		t.Errorf("decode calls after the abandoned slow fetch finished = %d, want 1 — the abandoned chunk was decoded anyway", got)
 	}
 }
+
+// TestAbandonedQueuedFetchSkipsNetwork is the regression test for the
+// 2026-12-17 backlog spiral: jobs still waiting in the FetchPool queue when
+// their fetchGrid call gives up must not reach the network. Without the
+// early `abandoned` check in fetchOne, every timed-out build leaves its
+// queued chunks behind, new builds wait behind them, time out with
+// everything missing, and add their own — a backlog that never drains.
+func TestAbandonedQueuedFetchSkipsNetwork(t *testing.T) {
+	jpegData, err := os.ReadFile("testdata/chunk.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const slowDelay = 1 * time.Second
+	const maxWait = 200 * time.Millisecond
+
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		time.Sleep(slowDelay)
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(jpegData)
+	}))
+	defer srv.Close()
+
+	pool := NewFetchPool(1) // one worker: the first chunk occupies it, the rest stay queued
+	defer pool.Close()
+
+	tl := &Tile{
+		Row: 0, Col: 0, Zoom: 10,
+		Maptype:  "TEST",
+		MinZoom:  10,
+		CacheDir: t.TempDir(),
+		Provider: provider.Provider{
+			Name:       "TEST",
+			TileURL:    func(col, row, zoom, serverIdx int) string { return srv.URL + "/tile" },
+			NumServers: 1,
+			MaxThreads: 8,
+			UserAgent:  "test",
+		},
+		Client:    &http.Client{},
+		MaxWait:   maxWait,
+		DDS:       NewDDS(GridSize*256, GridSize*256, native.DefaultDecoder(), native.DefaultCompressor()),
+		fetchPool: pool,
+		log:       noopLogger{},
+	}
+
+	// 4x1 grid on a 1-worker pool: chunk 0 starts immediately, chunks 1-3
+	// are still queued when maxWait fires.
+	if _, degraded := tl.fetchComposite(context.Background(), 0, 0, 4, 1, 10); !degraded {
+		t.Fatal("fetchComposite reported degraded=false, want true")
+	}
+
+	// Long enough for the in-flight chunk to finish and for all three
+	// queued ones to have run too, had they not been dropped.
+	time.Sleep(4*slowDelay + 500*time.Millisecond)
+
+	if got := requests.Load(); got != 1 {
+		t.Errorf("network requests = %d, want 1 — queued chunks of an abandoned build were fetched anyway", got)
+	}
+}
