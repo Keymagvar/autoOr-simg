@@ -216,6 +216,7 @@ func TestWebUI_SaveConfigPersistsToDisk(t *testing.T) {
 			"maptype_override":   "EOX",
 			"fetch_threads":      24,
 			"texture_zoom":       17,
+			"airport_zoom":       18,
 			"textures":           "neutral",
 			"square_workers":     3,
 			"texture_workers":    6,
@@ -242,7 +243,7 @@ func TestWebUI_SaveConfigPersistsToDisk(t *testing.T) {
 	if !strings.Contains(string(raw), "maptype_override = EOX") {
 		t.Fatalf("saved config file missing updated maptype_override:\n%s", raw)
 	}
-	for _, want := range []string{"texture_zoom = 17", "textures = neutral", "ring = 2", "auto_start = False"} {
+	for _, want := range []string{"texture_zoom = 17", "airport_zoom = 18", "textures = neutral", "ring = 2", "auto_start = False"} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("saved config file missing %q:\n%s", want, raw)
 		}

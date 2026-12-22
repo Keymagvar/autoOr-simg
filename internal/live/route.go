@@ -16,7 +16,9 @@ import (
 // distance is multiplied by a factor that grows with the angle between
 // the aircraft's track and the direction to the point: 1 straight ahead,
 // 1.5 abeam, 3 behind. Below weightMinGS (on the ground, hovering) the
-// track means nothing and plain distance is used.
+// track means nothing and plain distance is used. Within FullDetailKm the
+// factor is always 1: the nearest ground comes first in every direction,
+// and anything farther has a longer weighted distance anyway.
 const (
 	weightBack  = 3.0
 	weightMinGS = 15.0 // m/s, about 30 kt
@@ -30,7 +32,7 @@ func weightedKm(p xpudp.Position, lat, lon float64) float64 {
 }
 
 func viewFactor(p xpudp.Position, lat, lon float64) float64 {
-	if p.GSms < weightMinGS || (p.Lat == lat && p.Lon == lon) {
+	if p.GSms < weightMinGS || haversine(p.Lat, p.Lon, lat, lon) <= FullDetailKm {
 		return 1
 	}
 	rel := (bearing(p.Lat, p.Lon, lat, lon) - p.TrackDeg) * math.Pi / 180

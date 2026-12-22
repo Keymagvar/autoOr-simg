@@ -21,12 +21,12 @@ func TestViewFactor(t *testing.T) {
 	if f := viewFactor(p, 47, 10.5); f != 1 {
 		t.Errorf("parked factor %.2f, want 1", f)
 	}
-	// a point 20 km ahead is built before one 10 km behind
+	// a point 30 km ahead is built before one 20 km behind
 	p.GSms = 100
-	a := weightedKm(p, 47, 11+20/75.8)
-	b := weightedKm(p, 47, 11-10/75.8)
+	a := weightedKm(p, 47, 11+30/75.8)
+	b := weightedKm(p, 47, 11-20/75.8)
 	if a >= b {
-		t.Errorf("20 km ahead weighs %.1f, 10 km behind %.1f", a, b)
+		t.Errorf("30 km ahead weighs %.1f, 20 km behind %.1f", a, b)
 	}
 }
 

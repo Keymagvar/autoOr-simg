@@ -39,6 +39,9 @@ type Live struct {
 	// TextureZoom is the imagery zoom of the ortho textures: a 4096 px
 	// texture covers 16x16 tiles of this zoom (16 = about 2.4 m/px).
 	TextureZoom int
+	// AirportZoom is the sharper zoom used around airports; 0, or anything
+	// not above TextureZoom, means the same zoom everywhere.
+	AirportZoom int
 	// Textures is "full" (download every texture) or "neutral" (grey
 	// placeholders only: mesh testing without downloads).
 	Textures string
@@ -129,6 +132,7 @@ func Default() (*Config, error) {
 		},
 		Live: Live{
 			TextureZoom:     16,
+			AirportZoom:     18,
 			Textures:        "full",
 			SquareWorkers:   2,
 			TextureWorkers:  8,
@@ -198,6 +202,7 @@ func (c *Config) applyIni(doc *iniDoc) {
 
 	l := doc.section("live")
 	setInt(&c.Live.TextureZoom, l, "texture_zoom")
+	setInt(&c.Live.AirportZoom, l, "airport_zoom")
 	setStr(&c.Live.Textures, l, "textures")
 	setInt(&c.Live.SquareWorkers, l, "square_workers")
 	setInt(&c.Live.TextureWorkers, l, "texture_workers")
@@ -227,6 +232,7 @@ func (c *Config) applyIni(doc *iniDoc) {
 // Validate clamps values to what the generator supports.
 func (c *Config) Validate() {
 	c.Live.TextureZoom = min(max(c.Live.TextureZoom, 12), 19)
+	c.Live.AirportZoom = min(max(c.Live.AirportZoom, 0), 19)
 	if c.Live.Textures != "neutral" {
 		c.Live.Textures = "full"
 	}
@@ -294,6 +300,7 @@ func (c *Config) Save() error {
 
 	l := doc.section("live")
 	l.set("texture_zoom", strconv.Itoa(c.Live.TextureZoom))
+	l.set("airport_zoom", strconv.Itoa(c.Live.AirportZoom))
 	l.set("textures", c.Live.Textures)
 	l.set("square_workers", strconv.Itoa(c.Live.SquareWorkers))
 	l.set("texture_workers", strconv.Itoa(c.Live.TextureWorkers))

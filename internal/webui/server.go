@@ -317,6 +317,7 @@ func (s *Server) doSaveConfig(data json.RawMessage) {
 	cfg.AutoOrtho.MaptypeOverride = in.MaptypeOverride
 	cfg.AutoOrtho.FetchThreads = in.FetchThreads
 	cfg.Live.TextureZoom = in.TextureZoom
+	cfg.Live.AirportZoom = in.AirportZoom
 	cfg.Live.Textures = in.Textures
 	cfg.Live.SquareWorkers = in.SquareWorkers
 	cfg.Live.TextureWorkers = in.TextureWorkers

@@ -93,7 +93,7 @@ func run() error {
 		fmt.Printf("Custom Scenery: %s\n", cfg.XplaneCustomSceneryPath)
 		fmt.Printf("Cache dir:      %s\n", cfg.Paths.CacheDir)
 		fmt.Printf("Log file:       %s\n", cfg.Paths.LogFile)
-		fmt.Printf("Imagery:        %s, zoom %d, textures %s\n", cfg.Maptype(), cfg.Live.TextureZoom, cfg.Live.Textures)
+		fmt.Printf("Imagery:        %s, zoom %d (airports %d), textures %s\n", cfg.Maptype(), cfg.Live.TextureZoom, max(cfg.Live.AirportZoom, cfg.Live.TextureZoom), cfg.Live.Textures)
 		fmt.Printf("Workers:        %d squares, %d textures, %d download threads, ring %d\n",
 			cfg.Live.SquareWorkers, cfg.Live.TextureWorkers, cfg.AutoOrtho.FetchThreads, cfg.Live.Ring)
 		return nil

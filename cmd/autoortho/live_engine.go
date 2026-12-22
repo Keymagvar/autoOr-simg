@@ -64,7 +64,7 @@ func (e *liveEngine) Start() error {
 	}
 	m, err := live.New(live.Config{
 		XPlanePath:        e.cfg.Paths.XplanePath,
-		Opt:               xpmesh.Options{Zoom: e.cfg.Live.TextureZoom, Maptype: e.cfg.Maptype()},
+		Opt:               xpmesh.Options{Zoom: e.cfg.Live.TextureZoom, FineZoom: e.cfg.Live.AirportZoom, Maptype: e.cfg.Maptype()},
 		Workers:           e.cfg.Live.SquareWorkers,
 		Textures:          e.cfg.Live.Textures,
 		TexWorkers:        e.cfg.Live.TextureWorkers,
@@ -131,7 +131,7 @@ func (e *liveEngine) Start() error {
 	e.connected = connected
 	e.reloader = live.Reloader{} // the first X-Plane update counts as a new connection
 	e.log.Info("live mode started",
-		"packs", m.BaseDir(), "zoom", e.cfg.Live.TextureZoom, "maptype", e.cfg.Maptype(),
+		"packs", m.BaseDir(), "zoom", e.cfg.Live.TextureZoom, "airport_zoom", e.cfg.Live.AirportZoom, "maptype", e.cfg.Maptype(),
 		"textures", e.cfg.Live.Textures, "square_workers", e.cfg.Live.SquareWorkers,
 		"texture_workers", e.cfg.Live.TextureWorkers, "fetch_threads", e.cfg.AutoOrtho.FetchThreads,
 		"ring", e.cfg.Live.Ring, "udp", client.XPAddr,

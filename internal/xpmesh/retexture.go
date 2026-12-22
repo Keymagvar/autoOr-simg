@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 
 	"autoOr-simg/internal/dsf"
@@ -17,15 +18,22 @@ import (
 type Options struct {
 	Zoom    int    // imagery zoom of the textures (a 4096 px texture is 16x16 tiles of this zoom)
 	Maptype string // provider id used in texture names, e.g. "BI"
+	// FineZoom is the sharper zoom used where Fine says so (airports); no
+	// effect without Fine or when not above Zoom. Fine gets the bounds of
+	// an area in degrees. If it is true for an area it must be true for
+	// every larger area containing it.
+	FineZoom int
+	Fine     func(w, s, e, n float64) bool
 }
 
-// Cell is one texture: a slippy tile at zoom Zoom-4.
-type Cell struct{ X, Y int }
+// Cell is one texture: 16x16 imagery tiles of zoom Zoom, that is, the
+// slippy tile X,Y at zoom Zoom-4.
+type Cell struct{ X, Y, Zoom int }
 
 // Name is the AutoOrtho-style texture name: <row>_<col>_<map><zoom>, with
-// row/col the top-left tile at the imagery zoom.
+// row/col the top-left tile at the cell's imagery zoom.
 func (c Cell) Name(o Options) string {
-	return fmt.Sprintf("%d_%d_%s%d", c.Y*16, c.X*16, o.Maptype, o.Zoom)
+	return fmt.Sprintf("%d_%d_%s%d", c.Y*16, c.X*16, o.Maptype, c.Zoom)
 }
 
 // Result is the rewritten square.
@@ -74,6 +82,7 @@ func Retexture(src *dsf.DSF, west, south int, opt Options) (*Result, error) {
 	}
 	cz := opt.Zoom - 4
 	n := math.Exp2(float64(cz))
+	lay := newGrid(opt)
 
 	pm := newPools(float64(west), float64(south))
 	orthoScale := []float64{1.0 / boxesPerDeg, 1.0 / boxesPerDeg, 65535, 2, 2, 1, 1}
@@ -163,30 +172,36 @@ func Retexture(src *dsf.DSF, west, south int, opt Options) (*Result, error) {
 		r := lat * math.Pi / 180
 		return (1 - math.Log(math.Tan(r)+1/math.Cos(r))/math.Pi) / 2 * n
 	}
-	lonOf := func(x float64) float64 { return x/n*360 - 180 }
-	latOf := func(y float64) float64 { return math.Atan(math.Sinh(math.Pi*(1-2*y/n))) * 180 / math.Pi }
 
 	// emit fans a clipped polygon into triangles of cell c; water polygons
 	// (sp != nil) keep their source pool's planes and go to wt instead.
-	emit := func(c Cell, poly []vtx, sp *dsf.Pool, wt *[][3]dsf.VRef) {
+	// onEdge: poly has extra vertices along straight edges (addSideCuts).
+	emit := func(c Cell, poly []vtx, onEdge bool, sp *dsf.Pool, wt *[][3]dsf.VRef) {
 		if len(poly) < 3 {
 			return
+		}
+		sub := math.Exp2(float64(c.Zoom - opt.Zoom))
+		add := func(v *vtx) (dsf.VRef, [2]int64) {
+			if sp != nil {
+				vals := []float64{v.lon, v.lat, v.elev, v.nx, v.ny, v.ex[0], v.ex[1]}[:sp.Planes]
+				return pm.add("water"+sigOf(sp), sp.Scale, sp.Offset, vals)
+			}
+			s := tx(v.lon)*sub - float64(c.X)
+			t := float64(c.Y+1) - ty(v.lat)*sub
+			vals := []float64{v.lon, v.lat, v.elev, v.nx, v.ny, clamp01(s), clamp01(t)}
+			return pm.add("ortho", orthoScale, orthoOffset, vals)
+		}
+		out := func(tri [3]dsf.VRef) {
+			if sp != nil {
+				*wt = append(*wt, tri)
+			} else {
+				cellTris[c] = append(cellTris[c], tri)
+			}
 		}
 		refs := make([]dsf.VRef, 0, len(poly))
 		lat := make([][2]int64, 0, len(poly))
 		for i := range poly {
-			v := &poly[i]
-			var r dsf.VRef
-			var g [2]int64
-			if sp != nil {
-				vals := []float64{v.lon, v.lat, v.elev, v.nx, v.ny, v.ex[0], v.ex[1]}[:sp.Planes]
-				r, g = pm.add("water"+sigOf(sp), sp.Scale, sp.Offset, vals)
-			} else {
-				s := tx(v.lon) - float64(c.X)
-				t := float64(c.Y+1) - ty(v.lat)
-				vals := []float64{v.lon, v.lat, v.elev, v.nx, v.ny, clamp01(s), clamp01(t)}
-				r, g = pm.add("ortho", orthoScale, orthoOffset, vals)
-			}
+			r, g := add(&poly[i])
 			if k := len(refs); k > 0 && lat[k-1] == g {
 				continue
 			}
@@ -196,16 +211,124 @@ func Retexture(src *dsf.DSF, west, south int, opt Options) (*Result, error) {
 		if len(refs) > 1 && lat[0] == lat[len(lat)-1] {
 			refs, lat = refs[:len(refs)-1], lat[:len(lat)-1]
 		}
+		if onEdge && len(refs) > 3 {
+			// A fan from a corner would skip vertices in line with it, and
+			// they are there to match the neighbour's: fan from a corner
+			// that sees them all, or else from the middle.
+			k := len(refs)
+			for from := range refs {
+				ok := true
+				for i := 1; i+1 < k && ok; i++ {
+					ok = area2(lat[from], lat[(from+i)%k], lat[(from+i+1)%k]) != 0
+				}
+				if ok {
+					refs = append(refs[from:len(refs):len(refs)], refs[:from]...)
+					lat = append(lat[from:len(lat):len(lat)], lat[:from]...)
+					onEdge = false
+					break
+				}
+			}
+			if onEdge {
+				mid := middle(poly, height)
+				r, g := add(&mid)
+				var pos, neg, zero int
+				for i := range refs {
+					switch a := area2(g, lat[i], lat[(i+1)%k]); {
+					case a > 0:
+						pos++
+					case a < 0:
+						neg++
+					default:
+						zero++
+					}
+				}
+				if zero == 0 && (pos == 0 || neg == 0) { // else a sliver: the plain fan will do
+					for i := range refs {
+						out([3]dsf.VRef{r, refs[i], refs[(i+1)%k]})
+					}
+					return
+				}
+			}
+		}
 		for i := 1; i+1 < len(refs); i++ {
 			if area2(lat[0], lat[i], lat[i+1]) == 0 {
 				res.Dropped++
 				continue
 			}
-			tri := [3]dsf.VRef{refs[0], refs[i], refs[i+1]}
-			if sp != nil {
-				*wt = append(*wt, tri)
-			} else {
-				cellTris[c] = append(cellTris[c], tri)
+			out([3]dsf.VRef{refs[0], refs[i], refs[i+1]})
+		}
+	}
+	// addSideCuts puts vertices on poly's edges along c's sides where the
+	// cells across have corners.
+	addSideCuts := func(c Cell, poly []vtx) ([]vtx, bool) {
+		W, S, E, N := CellBounds(c)
+		var out []vtx
+		for i := range poly {
+			a, b := &poly[i], &poly[(i+1)%len(poly)]
+			if out != nil {
+				out = append(out, *a)
+			}
+			side, lonAxis := -1, false
+			switch {
+			case a.lon == W && b.lon == W:
+				side = sideW
+			case a.lon == E && b.lon == E:
+				side = sideE
+			case a.lat == S && b.lat == S:
+				side, lonAxis = sideS, true
+			case a.lat == N && b.lat == N:
+				side, lonAxis = sideN, true
+			}
+			if side < 0 {
+				continue
+			}
+			from, to := a.lat, b.lat
+			if lonAxis {
+				from, to = a.lon, b.lon
+			}
+			at := lay.sideCuts(c, side)
+			for k := range at {
+				val := at[k]
+				if from > to {
+					val = at[len(at)-1-k]
+				}
+				if val <= math.Min(from, to) || val >= math.Max(from, to) {
+					continue
+				}
+				p := interp(a, b, (val-from)/(to-from))
+				if lonAxis {
+					p.lon = val
+				} else {
+					p.lat = val
+				}
+				if out == nil {
+					out = append(make([]vtx, 0, len(poly)+4), poly[:i+1]...)
+				}
+				out = append(out, p)
+			}
+		}
+		if out == nil {
+			return poly, false
+		}
+		return out, true
+	}
+	// place emits a polygon lying in cell c, divided further where c is.
+	var place func(c Cell, poly []vtx, sp *dsf.Pool, wt *[][3]dsf.VRef)
+	place = func(c Cell, poly []vtx, sp *dsf.Pool, wt *[][3]dsf.VRef) {
+		if len(poly) < 3 {
+			return
+		}
+		if !lay.split(c) {
+			poly, onEdge := addSideCuts(c, poly)
+			emit(c, poly, onEdge, sp, wt)
+			return
+		}
+		child := Cell{c.X * 2, c.Y * 2, c.Zoom + 1}
+		_, midLat, midLon, _ := CellBounds(child)
+		for dx := range 2 {
+			half := clip(poly, true, midLon, float64(2*dx-1))
+			for dy := range 2 {
+				place(Cell{child.X + dx, child.Y + dy, child.Zoom}, clip(half, false, midLat, float64(1-2*dy)), sp, wt)
 			}
 		}
 	}
@@ -221,18 +344,17 @@ func Retexture(src *dsf.DSF, west, south int, opt Options) (*Result, error) {
 		x0, x1 := int(math.Floor(minX)), int(math.Floor(maxX))
 		y0, y1 := int(math.Floor(minY)), int(math.Floor(maxY))
 		if x0 == x1 && y0 == y1 {
-			emit(Cell{x0, y0}, tri, sp, wt)
+			place(Cell{x0, y0, opt.Zoom}, tri, sp, wt)
 			return
 		}
 		for cx := x0; cx <= x1; cx++ {
 			for cy := y0; cy <= y1; cy++ {
-				W, E := lonOf(float64(cx)), lonOf(float64(cx+1))
-				N, S := latOf(float64(cy)), latOf(float64(cy+1))
+				W, S, E, N := CellBounds(Cell{cx, cy, opt.Zoom})
 				poly := clip(tri, true, W, 1)
 				poly = clip(poly, true, E, -1)
 				poly = clip(poly, false, S, 1)
 				poly = clip(poly, false, N, -1)
-				emit(Cell{cx, cy}, poly, sp, wt)
+				place(Cell{cx, cy, opt.Zoom}, poly, sp, wt)
 			}
 		}
 	}
@@ -312,14 +434,6 @@ func Retexture(src *dsf.DSF, west, south int, opt Options) (*Result, error) {
 	return res, nil
 }
 
-// CellBounds returns a cell's west, south, east, north in degrees.
-func CellBounds(c Cell, opt Options) (w, s, e, n float64) {
-	z := math.Exp2(float64(opt.Zoom - 4))
-	lonOf := func(x float64) float64 { return x/z*360 - 180 }
-	latOf := func(y float64) float64 { return math.Atan(math.Sinh(math.Pi*(1-2*y/z))) * 180 / math.Pi }
-	return lonOf(float64(c.X)), latOf(float64(c.Y + 1)), lonOf(float64(c.X + 1)), latOf(float64(c.Y))
-}
-
 func clamp01(v float64) float64 { return math.Max(0, math.Min(1, v)) }
 
 func area2(a, b, c [2]int64) int64 {
@@ -350,11 +464,38 @@ func withProp(props [][2]string, name, val string) [][2]string {
 }
 
 func sortCells(cs []Cell) {
-	for i := 1; i < len(cs); i++ {
-		for j := i; j > 0 && (cs[j].Y < cs[j-1].Y || cs[j].Y == cs[j-1].Y && cs[j].X < cs[j-1].X); j-- {
-			cs[j], cs[j-1] = cs[j-1], cs[j]
+	sort.Slice(cs, func(i, j int) bool {
+		a, b := cs[i], cs[j]
+		if a.Zoom != b.Zoom {
+			return a.Zoom < b.Zoom
 		}
+		if a.Y != b.Y {
+			return a.Y < b.Y
+		}
+		return a.X < b.X
+	})
+}
+
+// middle is the average of a polygon's vertices; its height comes from the
+// elevation raster only if theirs all do.
+func middle(poly []vtx, height func(*vtx) float64) vtx {
+	m := vtx{raster: true}
+	k := 1 / float64(len(poly))
+	for i := range poly {
+		v := &poly[i]
+		m.lon += v.lon * k
+		m.lat += v.lat * k
+		m.elev += height(v) * k
+		m.nx += v.nx * k
+		m.ny += v.ny * k
+		m.ex[0] += v.ex[0] * k
+		m.ex[1] += v.ex[1] * k
+		m.raster = m.raster && v.raster
 	}
+	if m.raster {
+		m.elev = rasterElev
+	}
+	return m
 }
 
 // ---- pools ----

@@ -96,6 +96,8 @@ function renderRunState() {
 // Texture zoom choices: 15 is soft but light, 16 the default, 17+ heavy
 // (each level is 4x the downloads and disk of the one below).
 const TEXTURE_ZOOMS = [14, 15, 16, 17, 18];
+// Sharper zoom around airports; 0 = same as everywhere else.
+const AIRPORT_ZOOMS = [0, 17, 18, 19];
 
 function populateSelect(selectId, values, value, labelFn) {
   const sel = document.getElementById(selectId);
@@ -130,6 +132,8 @@ function renderConfig() {
   populateSelect('cfg-maptype_override', ['', ...maptypes], c.maptype_override || '',
     (m) => m || t('live.maptype_default'));
   populateSelect('cfg-texture_zoom', TEXTURE_ZOOMS, c.texture_zoom, zoomLabel);
+  populateSelect('cfg-airport_zoom', AIRPORT_ZOOMS, c.airport_zoom,
+    (z) => (z ? zoomLabel(z) : t('live.airport_zoom_same')));
   setVal('cfg-textures', c.textures);
   setVal('cfg-ring', c.ring);
   setVal('cfg-square_workers', c.square_workers);
@@ -1226,6 +1230,7 @@ document.addEventListener('DOMContentLoaded', () => {
       maptype_override: document.getElementById('cfg-maptype_override').value,
       fetch_threads: num('cfg-fetch_threads'),
       texture_zoom: num('cfg-texture_zoom'),
+      airport_zoom: num('cfg-airport_zoom'),
       textures: document.getElementById('cfg-textures').value,
       square_workers: num('cfg-square_workers'),
       texture_workers: num('cfg-texture_workers'),

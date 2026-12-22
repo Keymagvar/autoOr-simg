@@ -53,7 +53,7 @@ func TestEvictCacheOldestFirstAndBC1(t *testing.T) {
 
 func TestParseCellName(t *testing.T) {
 	c, o, ok := parseCellName("22976_34832_BI16")
-	if !ok || c != (xpmesh.Cell{X: 34832 / 16, Y: 22976 / 16}) || o.Zoom != 16 || o.Maptype != "BI" {
+	if !ok || c != (xpmesh.Cell{X: 34832 / 16, Y: 22976 / 16, Zoom: 16}) || o != "BI" {
 		t.Fatalf("got %v %v %v", c, o, ok)
 	}
 	for _, bad := range []string{"_neutral", "1_2", "x_y_BI16", "22976_34832_BI", "22977_34832_BI16"} {
@@ -81,7 +81,7 @@ func TestEnforceSceneryBudget(t *testing.T) {
 		n := float64(int(1) << 16)
 		tx := (lon + 180) / 360 * n
 		ty := (1 - asinhTan(lat)/3.141592653589793) / 2 * n
-		return xpmesh.Cell{X: int(tx) / 16, Y: int(ty) / 16}
+		return xpmesh.Cell{X: int(tx) / 16, Y: int(ty) / 16, Zoom: 16}
 	}
 	tex := filepath.Join(m.baseDir, "textures")
 	near, far := cellAt(47.5, 11.5), cellAt(47.05, 11.05)

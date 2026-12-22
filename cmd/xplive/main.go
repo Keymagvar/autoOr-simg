@@ -27,6 +27,7 @@ func main() {
 	xp := flag.String("xp", os.ExpandEnv("$HOME/.local/share/Steam/steamapps/common/X-Plane 12"), "X-Plane 12 folder")
 	cs := flag.String("custom-scenery", "", "where the packs go (default <xp>/Custom Scenery)")
 	zoom := flag.Int("zoom", 16, "imagery zoom of the textures")
+	airportZoom := flag.Int("airport-zoom", 18, "imagery zoom around airports (0: same as -zoom)")
 	maptype := flag.String("maptype", "BI", "imagery provider")
 	textures := flag.String("textures", "neutral", "neutral (grey placeholders) or full (download every texture)")
 	cache := flag.String("cache", os.ExpandEnv("$HOME/.autoortho-data/cache"), "imagery chunk cache")
@@ -41,7 +42,7 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	m, err := live.New(live.Config{
 		XPlanePath: *xp, CustomScenery: *cs,
-		Opt:     xpmesh.Options{Zoom: *zoom, Maptype: *maptype},
+		Opt:     xpmesh.Options{Zoom: *zoom, FineZoom: *airportZoom, Maptype: *maptype},
 		Workers: *workers, Textures: *textures, TexWorkers: *texWorkers,
 		CacheDir: *cache, Log: log,
 	})

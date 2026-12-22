@@ -20,6 +20,7 @@ type ConfigView struct {
 	Maptypes        []string `json:"maptypes"`
 	FetchThreads    int      `json:"fetch_threads"`
 	TextureZoom     int      `json:"texture_zoom"`
+	AirportZoom     int      `json:"airport_zoom"`
 	Textures        string   `json:"textures"`
 	SquareWorkers   int      `json:"square_workers"`
 	TextureWorkers  int      `json:"texture_workers"`
@@ -40,6 +41,7 @@ func configViewFrom(cfg *config.Config) ConfigView {
 		Maptypes:        cfg.AutoOrtho.Maptypes,
 		FetchThreads:    cfg.AutoOrtho.FetchThreads,
 		TextureZoom:     cfg.Live.TextureZoom,
+		AirportZoom:     cfg.Live.AirportZoom,
 		Textures:        cfg.Live.Textures,
 		SquareWorkers:   cfg.Live.SquareWorkers,
 		TextureWorkers:  cfg.Live.TextureWorkers,

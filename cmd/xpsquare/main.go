@@ -85,7 +85,7 @@ func main() {
 	// Terrain and textures first, DSF last: X-Plane must never see a DSF
 	// naming files that are not there yet.
 	for _, c := range res.Cells {
-		w, s, e, n := xpmesh.CellBounds(c, opt)
+		w, s, e, n := xpmesh.CellBounds(c)
 		clat, clon := (s+n)/2, (w+e)/2
 		size := (e - w) * 111320 * math.Cos(clat*math.Pi/180)
 		ter := fmt.Sprintf("A\n800\nTERRAIN\n\nLOAD_CENTER %.5f %.5f %d 4096\nBASE_TEX_NOWRAP ../textures/%s.dds\nNO_ALPHA\n",
@@ -179,7 +179,7 @@ func download(baseDir string, cells []xpmesh.Cell, opt xpmesh.Options, cacheDir 
 					done.Add(1)
 					continue
 				}
-				t, ok := c.Open(row, col, opt.Maptype, opt.Zoom, 0, 0)
+				t, ok := c.Open(row, col, opt.Maptype, cell.Zoom, 0, 0)
 				if !ok {
 					log.Printf("cannot open tile %s", cell.Name(opt))
 					continue
@@ -189,7 +189,7 @@ func download(baseDir string, cells []xpmesh.Cell, opt xpmesh.Options, cacheDir 
 					t.BuildMipmap(ctx, i)
 				}
 				data := t.DDS.Read(0, t.DDS.TotalSize)
-				c.Close(row, col, opt.Maptype, opt.Zoom)
+				c.Close(row, col, opt.Maptype, cell.Zoom)
 				os.Remove(p)
 				writeAtomic(p, data)
 				n := done.Add(1)

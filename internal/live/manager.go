@@ -1,6 +1,7 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -44,6 +45,7 @@ const (
 	// within roughly 13 km.
 	FullDetailKm = 15.0
 	lowSkip      = 2
+	maxLowSkip   = 4      // a texture is one image then; the tile package goes no lower
 	lowMarker    = ".low" // empty file next to a low-detail .dds
 )
 
@@ -99,7 +101,7 @@ type sqEntry struct {
 	// only its textures in the route corridor are built.
 	routeOnly bool
 	// writtenAt: when its DSFs were last written with new content (a
-	// refresh rewrites the same content and leaves it alone).
+	// refresh that rewrites the same content leaves it alone).
 	writtenAt  time.Time
 	refreshing bool
 }
@@ -179,6 +181,16 @@ func New(cfg Config) (*Manager, error) {
 	} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err
+		}
+	}
+	if m.cfg.Opt.FineZoom > m.cfg.Opt.Zoom && m.cfg.Opt.Fine == nil {
+		t0 := time.Now()
+		if ap, err := LoadAirports(cfg.XPlanePath, cs); err != nil {
+			cfg.Log.Warn("airports get no sharper imagery", "err", err)
+		} else {
+			m.cfg.Opt.Fine = ap.Near
+			cfg.Log.Info("airports get sharper imagery", "airports", ap.Count, "zoom", m.cfg.Opt.FineZoom,
+				"elsewhere", m.cfg.Opt.Zoom, "took", time.Since(t0).Round(time.Millisecond))
 		}
 	}
 	m.neutral = filepath.Join(m.baseDir, "textures", "_neutral.dds")
@@ -560,7 +572,10 @@ func (m *Manager) buildSquare(s Square) {
 		fail(err)
 		return
 	}
-	if err := writeAtomic(filepath.Join(m.baseDir, s.DSFRel()), res.Base.Bytes()); err != nil {
+	dst, base := filepath.Join(m.baseDir, s.DSFRel()), res.Base.Bytes()
+	old, _ := os.ReadFile(dst)
+	changed := !bytes.Equal(old, base) // e.g. adopted from a run with other zooms
+	if err := writeAtomic(dst, base); err != nil {
 		fail(err)
 		return
 	}
@@ -568,7 +583,7 @@ func (m *Manager) buildSquare(s Square) {
 	m.mu.Lock()
 	if e := m.squares[s]; e != nil {
 		e.status.State, e.status.Error = Ready, ""
-		if !e.refreshing {
+		if !e.refreshing || changed {
 			e.writtenAt = time.Now()
 		}
 		e.refreshing = false
@@ -585,7 +600,7 @@ func (m *Manager) buildSquare(s Square) {
 				continue
 			}
 			if corridor {
-				w, so, ea, no := xpmesh.CellBounds(c, m.cfg.Opt)
+				w, so, ea, no := xpmesh.CellBounds(c)
 				if m.route.DistanceKm((so+no)/2, (w+ea)/2) > RouteCorridorKm {
 					continue // only the flight plan's corridor until the aircraft is near
 				}
@@ -604,7 +619,7 @@ func (m *Manager) placeCell(c xpmesh.Cell) error {
 	name := c.Name(m.cfg.Opt)
 	ter := filepath.Join(m.baseDir, "terrain", name+".ter")
 	if _, err := os.Stat(ter); errors.Is(err, fs.ErrNotExist) {
-		w, s, e, n := xpmesh.CellBounds(c, m.cfg.Opt)
+		w, s, e, n := xpmesh.CellBounds(c)
 		clat, clon := (s+n)/2, (w+e)/2
 		size := (e - w) * 111320 * math.Cos(clat*math.Pi/180)
 		body := fmt.Sprintf("A\n800\nTERRAIN\n\nLOAD_CENTER %.5f %.5f %d 4096\nBASE_TEX_NOWRAP ../textures/%s.dds\nNO_ALPHA\n",
@@ -643,14 +658,14 @@ func (m *Manager) textureWorker(ctx context.Context) {
 		m.mu.Lock()
 		var pick string
 		var cell xpmesh.Cell
-		bestD, bestW := math.Inf(1), math.Inf(1) // true and view-weighted distance
+		bestD, bestW := math.Inf(1), math.Inf(1) // distance to its centre; build order
 		horizon := m.disk.HorizonKm
 		upgrade := false
 		consider := func(n string, c xpmesh.Cell, isUpgrade bool) {
 			if at, ok := m.texRetry[n]; ok && time.Now().Before(at) {
 				return
 			}
-			w, s, e, no := xpmesh.CellBounds(c, m.cfg.Opt)
+			w, s, e, no := xpmesh.CellBounds(c)
 			lat, lon := (s+no)/2, (w+e)/2
 			d := haversine(m.pos.Lat, m.pos.Lon, lat, lon)
 			if horizon > 0 && d >= horizon {
@@ -659,7 +674,10 @@ func (m *Manager) textureWorker(ctx context.Context) {
 			if isUpgrade && d >= FullDetailKm {
 				return
 			}
-			if wd := d * m.factorLocked(lat, lon); wd < bestW {
+			// The texture under the aircraft first, then by distance to the
+			// nearest edge (textures differ in size); the centre breaks ties.
+			edge := haversine(m.pos.Lat, m.pos.Lon, min(max(m.pos.Lat, s), no), min(max(m.pos.Lon, w), e))
+			if wd := (edge + d/1000) * m.factorLocked(lat, lon); wd < bestW {
 				pick, cell, bestD, bestW, upgrade = n, c, d, wd, isUpgrade
 			}
 		}
@@ -679,7 +697,8 @@ func (m *Manager) textureWorker(ctx context.Context) {
 				delete(m.texQueue, pick)
 			}
 			if bestD >= FullDetailKm {
-				skip = lowSkip
+				// the same ground detail far away whatever the cell's zoom
+				skip = min(lowSkip+cell.Zoom-m.cfg.Opt.Zoom, maxLowSkip)
 			}
 			m.texBusy++
 		}
@@ -693,7 +712,7 @@ func (m *Manager) textureWorker(ctx context.Context) {
 			continue
 		}
 		row, col := cell.Y*16, cell.X*16
-		t, ok := m.cacher.Open(row, col, m.cfg.Opt.Maptype, m.cfg.Opt.Zoom, 0, 0)
+		t, ok := m.cacher.Open(row, col, m.cfg.Opt.Maptype, cell.Zoom, 0, 0)
 		if !ok {
 			m.cfg.Log.Error("unknown imagery provider", "maptype", m.cfg.Opt.Maptype)
 			return
@@ -707,7 +726,7 @@ func (m *Manager) textureWorker(ctx context.Context) {
 		} else if missing, berr = t.BuildAll(ctx, 0); berr == nil {
 			data = t.DDS.Read(0, t.DDS.TotalSize)
 		}
-		m.cacher.Close(row, col, m.cfg.Opt.Maptype, m.cfg.Opt.Zoom)
+		m.cacher.Close(row, col, m.cfg.Opt.Maptype, cell.Zoom)
 		// back to where it came from if it isn't finished
 		requeue := func() {
 			if upgrade {

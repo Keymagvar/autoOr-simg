@@ -180,7 +180,6 @@ type builtTex struct {
 	size    int64
 	mod     int64
 	cell    xpmesh.Cell
-	opt     xpmesh.Options
 	tracked bool
 	distKm  float64
 	order   float64 // view-weighted distance: behind the aircraft goes first
@@ -221,12 +220,12 @@ func (m *Manager) enforceScenery() {
 				return nil
 			}
 			name := strings.TrimSuffix(d.Name(), ".dds")
-			cell, opt, ok := parseCellName(name)
+			cell, _, ok := parseCellName(name)
 			if !ok {
 				return nil
 			}
-			w, s, e, n := xpmesh.CellBounds(cell, opt)
-			t := builtTex{name: name, path: p, size: fi.Size(), mod: fi.ModTime().UnixNano(), cell: cell, opt: opt}
+			w, s, e, n := xpmesh.CellBounds(cell)
+			t := builtTex{name: name, path: p, size: fi.Size(), mod: fi.ModTime().UnixNano(), cell: cell}
 			for _, sq := range tracked {
 				if w < float64(sq.Lon+1) && e > float64(sq.Lon) && s < float64(sq.Lat+1) && n > float64(sq.Lat) {
 					t.tracked = true
@@ -326,14 +325,14 @@ func (m *Manager) enforceScenery() {
 }
 
 // parseCellName reads "<row>_<col>_<maptype><zoom>".
-func parseCellName(name string) (xpmesh.Cell, xpmesh.Options, bool) {
+func parseCellName(name string) (c xpmesh.Cell, maptype string, ok bool) {
 	parts := strings.SplitN(name, "_", 3)
 	if len(parts) != 3 {
-		return xpmesh.Cell{}, xpmesh.Options{}, false
+		return xpmesh.Cell{}, "", false
 	}
 	var row, col int
 	if _, err := fmt.Sscanf(parts[0]+" "+parts[1], "%d %d", &row, &col); err != nil {
-		return xpmesh.Cell{}, xpmesh.Options{}, false
+		return xpmesh.Cell{}, "", false
 	}
 	tail := parts[2]
 	i := len(tail)
@@ -342,11 +341,11 @@ func parseCellName(name string) (xpmesh.Cell, xpmesh.Options, bool) {
 	}
 	var zoom int
 	if i == len(tail) || i == 0 {
-		return xpmesh.Cell{}, xpmesh.Options{}, false
+		return xpmesh.Cell{}, "", false
 	}
 	fmt.Sscanf(tail[i:], "%d", &zoom)
 	if row%16 != 0 || col%16 != 0 {
-		return xpmesh.Cell{}, xpmesh.Options{}, false
+		return xpmesh.Cell{}, "", false
 	}
-	return xpmesh.Cell{X: col / 16, Y: row / 16}, xpmesh.Options{Zoom: zoom, Maptype: tail[:i]}, true
+	return xpmesh.Cell{X: col / 16, Y: row / 16, Zoom: zoom}, tail[:i], true
 }

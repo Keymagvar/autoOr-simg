@@ -58,7 +58,7 @@ func TestLoadOldConfig(t *testing.T) {
 	if len(cfg.AutoOrtho.Maptypes) != 3 || cfg.AutoOrtho.Maptypes[0] != "BI" {
 		t.Errorf("Maptypes = %v, want Null dropped", cfg.AutoOrtho.Maptypes)
 	}
-	if cfg.Live.TextureZoom != 16 || cfg.Live.Textures != "full" || !cfg.Live.AutoStart {
+	if cfg.Live.TextureZoom != 16 || cfg.Live.AirportZoom != 18 || cfg.Live.Textures != "full" || !cfg.Live.AutoStart {
 		t.Errorf("live defaults = %+v", cfg.Live)
 	}
 	if cfg.General.ShowConfig {
@@ -75,7 +75,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 	cfg.confFile = confPath
 	cfg.Paths.XplanePath = dir
-	cfg.Live = Live{TextureZoom: 17, Textures: "neutral", SquareWorkers: 3, TextureWorkers: 6, Ring: 2, AutoStart: false, SceneryBudgetGB: 80, MinFreeGB: 15}
+	cfg.Live = Live{TextureZoom: 17, AirportZoom: 18, Textures: "neutral", SquareWorkers: 3, TextureWorkers: 6, Ring: 2, AutoStart: false, SceneryBudgetGB: 80, MinFreeGB: 15}
 	cfg.Memory = Memory{SoftPercent: 0.3, HardPercent: 0.6, CriticalPercent: 0.9}
 	if err := cfg.ComputeDerived(); err != nil {
 		t.Fatal(err)
