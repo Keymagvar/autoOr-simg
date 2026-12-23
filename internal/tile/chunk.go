@@ -68,6 +68,23 @@ func (c *Chunk) GetCached() ([]byte, bool) {
 	return data, true
 }
 
+// maxCoarser is how many zoom levels FetchCoarser goes up.
+const maxCoarser = 5
+
+// FetchCoarser is for ground the provider confirmed it has no imagery of at
+// this zoom: it returns the nearest coarser chunk that exists and how many
+// levels up that is. (nil, 0, nil) means there is none.
+func (c *Chunk) FetchCoarser(ctx context.Context, client *http.Client, p provider.Provider, serverIdx int) ([]byte, int, error) {
+	for up := 1; up <= maxCoarser && up <= c.Zoom; up++ {
+		pc := Chunk{Col: c.Col >> up, Row: c.Row >> up, Zoom: c.Zoom - up, Maptype: c.Maptype, CacheDir: c.CacheDir}
+		data, err := pc.Fetch(ctx, client, p, serverIdx)
+		if err != nil || data != nil {
+			return data, up, err
+		}
+	}
+	return nil, 0, nil
+}
+
 // Fetch returns this chunk's raw JPEG bytes, from disk cache if present,
 // otherwise over HTTP from the given provider (rotating across its
 // serverIdx-th subdomain, per DESIGN.md §5). A (nil, nil) return is a
@@ -97,6 +114,9 @@ func (c *Chunk) Fetch(ctx context.Context, client *http.Client, p provider.Provi
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound && p.NoData404 {
+		return nil, nil // confirmed no imagery, see below
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("chunk fetch %s: status %d", url, resp.StatusCode)
 	}

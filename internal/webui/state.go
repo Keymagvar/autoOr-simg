@@ -7,6 +7,7 @@ import (
 
 	"autoOr-simg/internal/config"
 	"autoOr-simg/internal/memwatch"
+	"autoOr-simg/internal/provider"
 )
 
 const logRingSize = 500
@@ -38,7 +39,7 @@ func configViewFrom(cfg *config.Config) ConfigView {
 		CacheDir:        cfg.Paths.CacheDir,
 		FileCacheSizeGB: cfg.Cache.FileCacheSizeGB,
 		MaptypeOverride: cfg.AutoOrtho.MaptypeOverride,
-		Maptypes:        cfg.AutoOrtho.Maptypes,
+		Maptypes:        provider.Names(),
 		FetchThreads:    cfg.AutoOrtho.FetchThreads,
 		TextureZoom:     cfg.Live.TextureZoom,
 		AirportZoom:     cfg.Live.AirportZoom,

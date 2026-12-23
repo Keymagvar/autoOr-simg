@@ -466,21 +466,27 @@ func (t *Tile) fetchGrid(ctx context.Context, col, row, w, h, zoom int, onResult
 		if data == nil {
 			// Chunk.Fetch's confirmed "provider has no data here" outcome
 			// (nil, nil — see its own doc comment): resolved, not a
-			// failure. Sent through as a nil-image result so this cell
-			// counts as received (fetchGrid's receivedGrid, so neither
-			// the MaxWait timeout path nor fillMissingWithBackups treats
-			// it as missing) without searching for a coarser backup —
-			// there's nothing wrong to work around, this ground simply
-			// has no imagery at this zoom. onResult callers (fetchComposite/
-			// fetchComposeCompressed) leave their pre-filled fallback
-			// color in place for a nil image. This is the fix for the
-			// repeated "giving up on background repair" spam a confirmed-
-			// no-coverage spot used to cause: treating it as an error
-			// here made every such cell count toward "degraded" and
-			// re-triggered the repair-retry loop, re-asking the provider
-			// the same already-answered question every few seconds.
+			// failure, so it must not count as missing or be retried.
+			// Enlarge the nearest coarser imagery; where there is none
+			// either, a nil image leaves the pre-filled fallback colour.
+			if abandoned.Load() {
+				return
+			}
+			data, up, err := chunk.FetchCoarser(ctx, t.Client, t.Provider, (col+c)%t.Provider.NumServers)
+			var img *native.RGBAImage
+			if err == nil && data != nil {
+				img, err = t.DDS.Decoder.Decode(data)
+			}
+			if err != nil {
+				t.log.Warn("coarser chunk fetch failed", "col", chunk.Col, "row", chunk.Row, "zoom", chunk.Zoom, "err", err)
+				return // counts as missing: tried again later
+			}
+			if img != nil {
+				n := 256 >> up
+				img = cropScaleUp(img, (chunkCol&(1<<up-1))*n, (chunkRow&(1<<up-1))*n, n, n, 1<<up)
+			}
 			if !abandoned.Load() {
-				results <- result{c, r, nil}
+				results <- result{c, r, img}
 			}
 			return
 		}

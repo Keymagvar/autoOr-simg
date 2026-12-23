@@ -4,7 +4,11 @@
 // getortho.py's hardcoded MAPTYPES dict and its curl-flavored User-Agent.
 package provider
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
 
 // Provider describes one imagery source. TileURL builds the request URL for
 // a given tile; serverIdx lets callers rotate across a provider's
@@ -16,6 +20,9 @@ type Provider struct {
 	Headers    map[string]string
 	UserAgent  string
 	NumServers int // for rotating across serverIdx 0..NumServers-1
+	// NoData404: a 404 is the provider's answer that it has no imagery at
+	// this zoom here, not a failure to retry.
+	NoData404  bool
 	MaxThreads int // per-provider concurrency cap (DESIGN.md §5)
 }
 
@@ -62,11 +69,14 @@ func register(p Provider) {
 	registry[p.Name] = p
 }
 
-// Get returns the named provider (case-sensitive, matching the upstream
-// maptype codes: BI, EOX, GO2, ARC, NAIP, USGS, FIREFLY) and whether it's
-// registered.
+// Get returns the named provider (upstream maptype codes: BI, EOX, GO2,
+// ARC, NAIP, USGS, FIREFLY) and whether it's registered. Old config files
+// spell the last one "Firefly".
 func Get(name string) (Provider, bool) {
 	p, ok := registry[name]
+	if !ok {
+		p, ok = registry[strings.ToUpper(name)]
+	}
 	return p, ok
 }
 
@@ -83,12 +93,13 @@ func RegisterForTest(p Provider) {
 	register(p)
 }
 
-// Names returns every registered provider's name.
+// Names returns every registered provider's name, sorted.
 func Names() []string {
 	names := make([]string, 0, len(registry))
 	for n := range registry {
 		names = append(names, n)
 	}
+	sort.Strings(names)
 	return names
 }
 
@@ -120,15 +131,16 @@ func init() {
 		Name:       "GO2",
 		NumServers: 4,
 		TileURL: func(col, row, zoom, serverIdx int) string {
-			return fmt.Sprintf("http://khms%d.google.com/kh/v=934?x=%d&y=%d&z=%d", serverIdx%4, col, row, zoom)
+			return fmt.Sprintf("https://mt%d.google.com/vt/lyrs=s&x=%d&y=%d&z=%d", serverIdx%4, col, row, zoom)
 		},
 	})
 
 	register(Provider{
 		Name:       "ARC",
 		NumServers: 1,
+		NoData404:  true, // blankTile=false; otherwise a grey "not yet available" picture
 		TileURL: func(col, row, zoom, serverIdx int) string {
-			return fmt.Sprintf("http://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d", zoom, row, col)
+			return fmt.Sprintf("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d?blankTile=false", zoom, row, col)
 		},
 	})
 

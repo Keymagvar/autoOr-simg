@@ -99,6 +99,11 @@ const TEXTURE_ZOOMS = [14, 15, 16, 17, 18];
 // Sharper zoom around airports; 0 = same as everywhere else.
 const AIRPORT_ZOOMS = [0, 17, 18, 19];
 
+const PROVIDER_NAMES = {
+  ARC: 'ArcGIS (Esri)', BI: 'Bing', EOX: 'Sentinel-2 cloudless (10 m)', FIREFLY: 'Esri Firefly',
+  GO2: 'Google', NAIP: 'NAIP (USA)', USGS: 'USGS (USA)',
+};
+
 function populateSelect(selectId, values, value, labelFn) {
   const sel = document.getElementById(selectId);
   sel.innerHTML = '';
@@ -130,7 +135,7 @@ function renderConfig() {
 
   const maptypes = c.maptypes || [];
   populateSelect('cfg-maptype_override', ['', ...maptypes], c.maptype_override || '',
-    (m) => m || t('live.maptype_default'));
+    (m) => (m ? (PROVIDER_NAMES[m] ? `${m} - ${PROVIDER_NAMES[m]}` : m) : t('live.maptype_default')));
   populateSelect('cfg-texture_zoom', TEXTURE_ZOOMS, c.texture_zoom, zoomLabel);
   populateSelect('cfg-airport_zoom', AIRPORT_ZOOMS, c.airport_zoom,
     (z) => (z ? zoomLabel(z) : t('live.airport_zoom_same')));
