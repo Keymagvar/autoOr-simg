@@ -232,9 +232,21 @@ func (s *Server) handleCommand(ctx context.Context, cmd command) {
 		s.engine.ClearRoute()
 		s.log.Info("flight plan cleared from the dashboard")
 		s.state.hub.broadcast(event{Type: "route_changed"})
+	case "plugin_install":
+		s.doPlugin("install", s.engine.InstallPlugin)
+	case "plugin_remove":
+		s.doPlugin("remove", s.engine.RemovePlugin)
 	default:
 		s.state.broadcastError(fmt.Sprintf("unknown action %q", cmd.Action))
 	}
+}
+
+func (s *Server) doPlugin(what string, do func() error) {
+	if err := do(); err != nil {
+		s.log.Error("X-Plane plugin", "action", what, "err", err)
+		s.state.broadcastError(fmt.Sprintf("%s plugin: %v", what, err))
+	}
+	s.state.broadcastRunState()
 }
 
 func (s *Server) doStart() {

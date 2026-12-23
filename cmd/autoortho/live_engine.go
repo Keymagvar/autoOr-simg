@@ -18,6 +18,7 @@ import (
 	"autoOr-simg/internal/logging"
 	"autoOr-simg/internal/webui"
 	"autoOr-simg/internal/xpmesh"
+	"autoOr-simg/internal/xpplugin"
 	"autoOr-simg/internal/xpudp"
 )
 
@@ -32,6 +33,8 @@ type liveEngine struct {
 	// at, if set ("lat,lon"), is built around until X-Plane connects, so a
 	// start airport is ready before X-Plane loads it.
 	at string
+	// plugin listens to our plugin in X-Plane, also while live mode is stopped.
+	plugin xpplugin.Link
 
 	mu      sync.Mutex
 	running bool
@@ -49,7 +52,7 @@ type liveEngine struct {
 }
 
 func newLiveEngine(cfg *config.Config, simulate, at string) *liveEngine {
-	return &liveEngine{cfg: cfg, log: logging.For("live"), simulate: simulate, at: at}
+	return &liveEngine{cfg: cfg, log: logging.For("live"), simulate: simulate, at: at, plugin: xpplugin.Link{Log: logging.For("plugin")}}
 }
 
 func (e *liveEngine) Start() error {
@@ -224,6 +227,8 @@ func (e *liveEngine) Live() webui.LiveView {
 	if !lastReload.IsZero() {
 		v.LastReload = lastReload.Unix()
 	}
+	v.Plugin = webui.PluginView{State: xpplugin.State(e.cfg.Paths.XplanePath), Version: xpplugin.Version}
+	v.Plugin.Running, v.Plugin.Connected = e.plugin.Connected()
 	v.Textures.Mode = e.cfg.Live.Textures
 	if m == nil {
 		return v
@@ -293,6 +298,24 @@ func simulatedFlight(spec string) (func() xpudp.Position, error) {
 		la, lo := live.Project(lat, lon, trk, gs*time.Since(start).Seconds()/1000)
 		return xpudp.Position{Lat: la, Lon: lo, GSms: gs, TrackDeg: trk, AltM: 3000, AGLM: 2500, At: time.Now()}
 	}, nil
+}
+
+// InstallPlugin installs or updates the X-Plane plugin.
+func (e *liveEngine) InstallPlugin() error {
+	if err := xpplugin.Install(e.cfg.Paths.XplanePath); err != nil {
+		return err
+	}
+	e.log.Info("X-Plane plugin installed; X-Plane loads it the next time it starts", "version", xpplugin.Version)
+	return nil
+}
+
+// RemovePlugin deletes the X-Plane plugin.
+func (e *liveEngine) RemovePlugin() error {
+	if err := xpplugin.Remove(e.cfg.Paths.XplanePath); err != nil {
+		return err
+	}
+	e.log.Info("X-Plane plugin removed")
+	return nil
 }
 
 func (e *liveEngine) fmsDir() string {

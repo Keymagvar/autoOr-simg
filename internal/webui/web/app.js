@@ -281,6 +281,7 @@ function renderLive() {
     ? t('flight.tex_session_val', { n: tx.built_session || 0, d: tx.degraded_session })
     : String(tx.built_session ?? '-'));
 
+  renderPlugin(lv);
   renderRoute(lv.route);
   document.getElementById('btn-reload').disabled = !lv.xplane_connected;
   document.getElementById('reload-info').textContent = lv.last_reload
@@ -561,6 +562,50 @@ function renderRoute(r) {
     ? t('route.info', { name: r.name, wp: r.points.length, km: Math.round(r.length_km), sq: r.squares })
     : t('route.none_loaded');
   document.getElementById('btn-route-clear').disabled = !r;
+}
+
+const PLUGIN_NEVER_KEY = 'autoortho.plugin_never_ask';
+let pluginLater = false; // "Not now": until the page is opened again
+
+function pluginNever() {
+  try { return localStorage.getItem(PLUGIN_NEVER_KEY) === '1'; } catch { return false; }
+}
+
+function renderPlugin(lv) {
+  const p = lv.plugin || {};
+  const here = p.state === 'installed' || p.state === 'outdated';
+  let text = '';
+  if (p.state === 'unsupported') text = t('plugin.unsupported');
+  else if (p.state === 'missing') text = p.connected ? t('plugin.removed_running') : t('plugin.missing');
+  else if (p.state === 'outdated') text = t('plugin.outdated');
+  else if (p.state === 'installed') {
+    if (p.connected) text = p.running_version === p.version ? t('plugin.connected', { v: p.version }) : t('plugin.restart', { v: p.version });
+    else text = lv.xplane_connected ? t('plugin.inactive') : t('plugin.waiting');
+  }
+  document.querySelector('.plugin-row').classList.toggle('hidden', !text);
+  document.getElementById('plugin-status').textContent = text;
+  document.getElementById('plugin-lamp').classList.toggle('on', p.state === 'installed' && !!p.connected && p.running_version === p.version);
+  const inst = document.getElementById('btn-plugin-install');
+  inst.classList.toggle('hidden', p.state !== 'missing' && p.state !== 'outdated');
+  inst.textContent = t(p.state === 'outdated' ? 'plugin.update' : 'plugin.install');
+  document.getElementById('btn-plugin-remove').classList.toggle('hidden', !here);
+  document.getElementById('plugin-banner').classList.toggle('hidden', p.state !== 'missing' || pluginLater || pluginNever());
+}
+
+function setupPlugin() {
+  const on = (id, fn) => { document.getElementById(id).onclick = fn; };
+  on('btn-plugin-install', () => send('plugin_install'));
+  on('btn-plugin-offer-install', () => send('plugin_install'));
+  on('btn-plugin-remove', () => confirmAction(t('plugin.confirm_remove'), () => {
+    pluginLater = true; // removed on purpose: don't offer it right back
+    send('plugin_remove');
+  }));
+  on('btn-plugin-later', () => { pluginLater = true; renderPlugin(state.live || {}); });
+  on('btn-plugin-never', () => {
+    pluginLater = true;
+    try { localStorage.setItem(PLUGIN_NEVER_KEY, '1'); } catch { /* asks again next time */ }
+    renderPlugin(state.live || {});
+  });
 }
 
 function setupReload() {
@@ -1306,6 +1351,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setupMap();
   setupRoute();
   setupReload();
+  setupPlugin();
 
   document.getElementById('btn-run').onclick = () => send('start');
   document.getElementById('btn-stop').onclick = () =>

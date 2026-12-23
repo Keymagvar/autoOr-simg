@@ -1,0 +1,5 @@
+/* Only the plugin entry points are visible to X-Plane and other plugins. */
+{
+  global: XPluginStart; XPluginStop; XPluginEnable; XPluginDisable; XPluginReceiveMessage;
+  local: *;
+};

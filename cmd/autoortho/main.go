@@ -215,6 +215,12 @@ func runCmd(ctx context.Context, cfg *config.Config, args []string) (retErr erro
 		}
 	}()
 
+	go func() {
+		if err := eng.plugin.Run(ctx); err != nil {
+			logging.For("plugin").Warn("can't hear the X-Plane plugin", "err", err)
+		}
+	}()
+
 	webSrv := webui.New(cfg, eng)
 	webErrCh := make(chan error, 1)
 	go func() { webErrCh <- webSrv.Run(ctx) }()

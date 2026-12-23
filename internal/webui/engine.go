@@ -26,6 +26,19 @@ type Engine interface {
 	// ReloadScenery tells X-Plane to reload the scenery around the
 	// aircraft, so it picks up squares built after it loaded them.
 	ReloadScenery() error
+	// InstallPlugin installs or updates the X-Plane plugin; RemovePlugin
+	// deletes it.
+	InstallPlugin() error
+	RemovePlugin() error
+}
+
+// PluginView is the X-Plane plugin's state.
+type PluginView struct {
+	State     string `json:"state"` // internal/xpplugin's states
+	Version   string `json:"version"`
+	Connected bool   `json:"connected"`
+	// Running is the version loaded in X-Plane; an update needs a restart.
+	Running string `json:"running_version,omitempty"`
 }
 
 // PlanFile is one .fms file.
@@ -54,8 +67,9 @@ type LiveView struct {
 	// LastReload is when X-Plane was last told to reload (unix seconds).
 	LastReload int64 `json:"last_reload,omitempty"`
 	// PackDir is the base pack folder X-Plane reads (for display).
-	PackDir string `json:"pack_dir,omitempty"`
-	Error   string `json:"error,omitempty"`
+	PackDir string     `json:"pack_dir,omitempty"`
+	Error   string     `json:"error,omitempty"`
+	Plugin  PluginView `json:"plugin"`
 }
 
 // PositionView is the aircraft state, in pilot units.

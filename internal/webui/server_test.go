@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,27 +21,50 @@ import (
 // fakeEngine is a minimal Engine good enough to prove the server's
 // command -> mutate -> broadcast pipeline without the real generator.
 type fakeEngine struct {
+	mu      sync.Mutex // connections use it at the same time
 	running bool
 	route   string
+	plugin  string
 }
 
-func (f *fakeEngine) Start() error  { f.running = true; return nil }
-func (f *fakeEngine) Stop()         { f.running = false }
-func (f *fakeEngine) Running() bool { return f.running }
+func (f *fakeEngine) Start() error  { f.mu.Lock(); defer f.mu.Unlock(); f.running = true; return nil }
+func (f *fakeEngine) Stop()         { f.mu.Lock(); defer f.mu.Unlock(); f.running = false }
+func (f *fakeEngine) Running() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.running }
 func (f *fakeEngine) FlightPlans() (string, []PlanFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return "/xp/Output/FMS plans", []PlanFile{{Name: "LOWI-LOWW.fms", Modified: 1}}, nil
 }
 func (f *fakeEngine) LoadRoute(name string, content []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if name == "" {
 		return errors.New("no name")
 	}
 	f.route = name
 	return nil
 }
-func (f *fakeEngine) ClearRoute()          { f.route = "" }
-func (f *fakeEngine) ReloadScenery() error { return errors.New("X-Plane is not connected") }
+func (f *fakeEngine) ClearRoute() { f.mu.Lock(); defer f.mu.Unlock(); f.route = "" }
+func (f *fakeEngine) ReloadScenery() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return errors.New("X-Plane is not connected")
+}
+func (f *fakeEngine) InstallPlugin() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.plugin = "installed"
+	return nil
+}
+func (f *fakeEngine) RemovePlugin() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return errors.New("read-only folder")
+}
 func (f *fakeEngine) Live() LiveView {
-	return LiveView{Running: f.running, Squares: []SquareView{{Lat: 6, Lon: -76, State: "ready", Textures: 144}}}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return LiveView{Plugin: PluginView{State: f.plugin}, Running: f.running, Squares: []SquareView{{Lat: 6, Lon: -76, State: "ready", Textures: 144}}}
 }
 
 func newTestServer(t *testing.T) (srv *Server, cfg *config.Config, confPath string) {
@@ -300,5 +324,30 @@ func TestWebUI_FlightPlanCommands(t *testing.T) {
 	conn.WriteJSON(map[string]any{"action": "route_clear"})
 	if e := readEvent(t, conn); e.Type != "route_changed" {
 		t.Fatalf("route_clear: %s", e.Type)
+	}
+}
+
+// The plugin buttons act on the engine and every tab hears the result.
+func TestWebUI_PluginButtons(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	conn := dialWS(t, srv)
+	next := func(want string) event {
+		t.Helper()
+		for {
+			if e := readEvent(t, conn); e.Type == want {
+				return e
+			}
+		}
+	}
+	next("snapshot")
+	conn.WriteJSON(map[string]any{"action": "plugin_install"})
+	e := next("run_state_changed")
+	raw, _ := json.Marshal(e.Data)
+	if !strings.Contains(string(raw), `"state":"installed"`) {
+		t.Errorf("after install: %s", raw)
+	}
+	conn.WriteJSON(map[string]any{"action": "plugin_remove"})
+	if e := next("error"); !strings.Contains(e.Data.(string), "read-only folder") {
+		t.Errorf("remove failure: %v", e.Data)
 	}
 }
