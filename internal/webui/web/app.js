@@ -251,18 +251,17 @@ function renderLive() {
   }
 
   const counts = { queued: 0, building: 0, ready: 0, none: 0, failed: 0 };
-  let needed = 0, built = 0;
-  for (const sq of lv.squares || []) {
-    counts[sq.state] = (counts[sq.state] || 0) + 1;
-    needed += sq.textures || 0;
-    built += sq.textures_built || 0;
-  }
+  for (const sq of lv.squares || []) counts[sq.state] = (counts[sq.state] || 0) + 1;
   set('ro-sq-ready', counts.ready);
   set('ro-sq-building', counts.building);
   set('ro-sq-queued', counts.queued);
   set('ro-sq-other', `${counts.none} / ${counts.failed}`);
 
   const tx = lv.textures || {};
+  // Each texture once (the squares' own counts repeat shared ones).
+  const near = tx.cells || [];
+  const needed = near.length + (tx.far_needed || 0);
+  const built = near.filter((c) => c[5] > 0).length + (tx.far_built || 0);
   if (tx.mode === 'neutral') {
     set('ro-tex-done', t('flight.tex_neutral'));
     document.getElementById('tex-bar-fill').style.width = '0';
@@ -272,7 +271,7 @@ function renderLive() {
   }
   set('ro-tex-busy', tx.building ?? '-');
   set('ro-tex-queued', tx.queued ?? '-');
-  set('ro-tex-low', tx.low ?? '-');
+  renderQuality(tx, p);
   set('ro-tex-session', tx.degraded_session
     ? t('flight.tex_session_val', { n: tx.built_session || 0, d: tx.degraded_session })
     : String(tx.built_session ?? '-'));
@@ -288,6 +287,108 @@ function renderLive() {
   err.classList.toggle('hidden', !lv.error);
 
   drawMap();
+}
+
+// Full-detail colours by zoom, so the bars and the inset map read alike.
+function zoomColor(z) {
+  if (z >= 18) return cssVar('--accent');
+  return z === 17 ? '#3fc9a0' : cssVar('--ok');
+}
+
+const FAR_COLOR = '#8a9a5b';
+
+// One bar per quality: each zoom near the aircraft, then low detail
+// farther away.
+function renderQuality(tx, p) {
+  const box = document.getElementById('tex-quality');
+  const rows = [];
+  if (tx.mode !== 'neutral') {
+    const lat = p ? p.lat : 0;
+    for (const z of tx.near || []) {
+      const m = 156543.03 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z.zoom);
+      rows.push([t('flight.tex_near', { z: z.zoom, m: fmtNum(m, 1) }), z.full, z.needed, zoomColor(z.zoom)]);
+    }
+    if (tx.far_needed) rows.push([t('flight.tex_far', { km: tx.near_km }), tx.far_built, tx.far_needed, FAR_COLOR]);
+  }
+  while (box.children.length > rows.length) box.lastChild.remove();
+  while (box.children.length < rows.length) {
+    const d = document.createElement('div');
+    d.className = 'tex-q';
+    d.innerHTML = '<div class="stat-row"><span></span><span></span></div><div class="tex-bar"><div></div></div>';
+    box.appendChild(d);
+  }
+  rows.forEach(([label, have, need, color], i) => {
+    const d = box.children[i];
+    const [name, val] = d.querySelectorAll('span');
+    name.textContent = label;
+    val.textContent = `${have} / ${need}`;
+    const fill = d.querySelector('.tex-bar div');
+    fill.style.width = `${(100 * have / need).toFixed(1)}%`;
+    fill.style.background = color;
+  });
+}
+
+// Inset: the textures near the aircraft one by one. Outline: waiting;
+// faint: low detail; solid: full detail, coloured by zoom.
+function drawInset(ctx, lv, W, H, freeW) {
+  const tx = lv.textures || {}, p = lv.position;
+  if (!p || tx.mode === 'neutral' || !(tx.cells || []).length) return;
+  const size = Math.round(Math.max(Math.min(H * 0.62, freeW - 16), W * 0.2));
+  const x0 = 8, y0 = 8, head = 18;
+  ctx.save();
+  ctx.fillStyle = cssVar('--panel');
+  ctx.strokeStyle = cssVar('--border');
+  ctx.lineWidth = 1;
+  ctx.fillRect(x0, y0, size, size + head);
+  ctx.strokeRect(x0 + 0.5, y0 + 0.5, size, size + head);
+  ctx.fillStyle = cssVar('--text');
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(t('flight.inset', { km: tx.near_km }), x0 + 6, y0 + head / 2 + 1, size - 12);
+  ctx.beginPath();
+  ctx.rect(x0, y0 + head, size, size);
+  ctx.clip();
+  const mx = x0 + size / 2, my = y0 + head + size / 2;
+  const kmPx = size / 2 / (tx.near_km * 1.25);
+  const ky = 111.2 * kmPx, kx = ky * Math.cos(p.lat * Math.PI / 180);
+  for (const [w, s, e, n, zoom, q] of tx.cells) {
+    const a = mx + (w - p.lon) * kx, b = my - (n - p.lat) * ky;
+    const cw = (e - w) * kx, ch = (n - s) * ky;
+    const col = q ? zoomColor(zoom) : cssVar('--muted');
+    if (q) {
+      ctx.globalAlpha = q === 2 ? 0.75 : 0.2;
+      ctx.fillStyle = col;
+      ctx.fillRect(a, b, cw, ch);
+    }
+    ctx.globalAlpha = q === 2 ? 1 : 0.6;
+    ctx.strokeStyle = q === 2 ? cssVar('--panel') : col;
+    ctx.strokeRect(a + 0.5, b + 0.5, cw - 1, ch - 1);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = cssVar('--muted');
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.arc(mx, my, tx.near_km * kmPx, 0, 2 * Math.PI);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  drawAircraft(ctx, mx, my, p, lv.xplane_connected);
+  ctx.restore();
+}
+
+// Aircraft: a chevron pointing along the track.
+function drawAircraft(ctx, x, y, p, connected) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate((p.track_deg || 0) * Math.PI / 180);
+  ctx.beginPath();
+  ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8); ctx.closePath();
+  // white: the inset's sharpest textures have the accent colour
+  ctx.fillStyle = connected ? '#ffffff' : cssVar('--muted');
+  ctx.strokeStyle = '#10151f';
+  ctx.lineWidth = 1.5;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 // The map is an equirectangular view centred on the aircraft (or on the
@@ -419,21 +520,10 @@ function drawMap() {
     ctx.lineWidth = 2;
     ctx.strokeRect(X(c0), Y(r0 + 3), X(c0 + 4) - X(c0), Y(r0) - Y(r0 + 3));
 
-    // Aircraft: a chevron pointing along the track.
-    const ax = X(p.lon), ay = Y(p.lat);
-    const a = (p.track_deg || 0) * Math.PI / 180;
-    ctx.save();
-    ctx.translate(ax, ay);
-    ctx.rotate(a);
-    ctx.beginPath();
-    ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8); ctx.closePath();
-    ctx.fillStyle = lv.xplane_connected ? cssVar('--accent') : muted;
-    ctx.strokeStyle = cssVar('--bg');
-    ctx.lineWidth = 1.5;
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    drawAircraft(ctx, X(p.lon), Y(p.lat), p, lv.xplane_connected);
   }
+  const left = Math.min(W, ...map.hit.map((q) => q.x0));
+  drawInset(ctx, lv, W, H, left);
 }
 
 // --- Flight plan ------------------------------------------------------------

@@ -320,6 +320,11 @@ main {
 .flight-readouts .stat-row span:last-child { font-family: "B612 Mono", ui-monospace, monospace; }
 .tex-bar { height: 8px; background: var(--input-bg); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; margin-bottom: 6px; }
 #tex-bar-fill { height: 100%; width: 0; background: var(--ok); transition: width 0.5s; }
+.tex-q { padding: 3px 0; }
+.tex-q .stat-row { border-bottom: 0; padding: 0 0 2px; }
+.tex-q .stat-row span { white-space: nowrap; }
+.tex-q .tex-bar { height: 6px; margin-bottom: 2px; }
+.tex-q .tex-bar div { height: 100%; transition: width 0.5s; }
 .live-error { color: var(--error-text); margin-top: 10px; }
 .map-tooltip.hidden, .live-error.hidden { display: none; }
 .path-val { font-size: 11px; word-break: break-all; text-align: right; max-width: 70%; }

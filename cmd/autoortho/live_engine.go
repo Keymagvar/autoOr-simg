@@ -251,6 +251,15 @@ func (e *liveEngine) Live() webui.LiveView {
 	v.Textures.Queued, v.Textures.Building, v.Textures.Done = ts.Queued, ts.Building, ts.Done
 	v.Textures.Built, v.Textures.Degraded = ts.Built, ts.Degraded
 	v.Textures.Low = ts.Low
+	pr := m.Progress()
+	v.Textures.NearKm = live.FullDetailKm
+	v.Textures.FarNeeded, v.Textures.FarBuilt = pr.FarNeeded, pr.FarBuilt
+	for _, z := range pr.Near {
+		v.Textures.Near = append(v.Textures.Near, webui.ZoomView{Zoom: z.Zoom, Needed: z.Needed, Full: z.Full})
+	}
+	for _, c := range pr.Textures {
+		v.Textures.Cells = append(v.Textures.Cells, [6]float64{c.W, c.S, c.E, c.N, float64(c.Zoom), float64(c.Quality)})
+	}
 	d := m.Disk()
 	v.Disk = webui.DiskView{
 		CacheBytes: d.CacheBytes, CacheLimit: d.CacheLimit,

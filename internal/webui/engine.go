@@ -90,6 +90,22 @@ type TextureView struct {
 	Done     int    `json:"done"`
 	Built    int64  `json:"built_session"`
 	Degraded int64  `json:"degraded_session"`
+	// Per quality: near the aircraft (NearKm) at full detail, one entry per
+	// zoom, sharpest first; farther away at low detail.
+	NearKm    float64    `json:"near_km"`
+	Near      []ZoomView `json:"near"`
+	FarNeeded int        `json:"far_needed"`
+	FarBuilt  int        `json:"far_built"`
+	// Cells are the near textures: west, south, east, north, zoom,
+	// quality (0 waiting, 1 low detail, 2 full detail).
+	Cells [][6]float64 `json:"cells"`
+}
+
+// ZoomView is the progress of one zoom near the aircraft.
+type ZoomView struct {
+	Zoom   int `json:"zoom"`
+	Needed int `json:"needed"`
+	Full   int `json:"full"`
 }
 
 // DiskView is the disk use against the enforced limits.
