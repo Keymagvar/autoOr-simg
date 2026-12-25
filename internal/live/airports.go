@@ -33,7 +33,14 @@ func LoadAirports(xplane, customScenery string) (*Airports, error) {
 	if err := a.readFile(main); err != nil {
 		return nil, fmt.Errorf("airport list: %w", err)
 	}
-	custom, _ := filepath.Glob(filepath.Join(customScenery, "*", "Earth nav data", "apt.dat"))
+	var custom []string
+	packs, _ := os.ReadDir(customScenery) // not Glob: the folder's own name may hold a [
+	for _, d := range packs {
+		p := filepath.Join(customScenery, d.Name(), "Earth nav data", "apt.dat")
+		if _, err := os.Stat(p); err == nil { // Stat: packs may be links
+			custom = append(custom, p)
+		}
+	}
 	for _, p := range custom {
 		_ = a.readFile(p)
 	}

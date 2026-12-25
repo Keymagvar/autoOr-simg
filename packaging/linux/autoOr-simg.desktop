@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=autoOr-simg
-Comment=Unofficial Go rewrite of kubilus1's AutoOrtho scenery streamer
+Comment=Photo scenery for X-Plane 12, built around your aircraft while you fly
 Exec=%{INSTALL_DIR}/autoOr-simg run
 Icon=%{INSTALL_DIR}/autoOr-simg.png
 Terminal=false

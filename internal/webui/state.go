@@ -16,20 +16,25 @@ const logRingSize = 500
 type ConfigView struct {
 	XplanePath      string   `json:"xplane_path"`
 	CacheDir        string   `json:"cache_dir"`
-	FileCacheSizeGB int      `json:"file_cache_size_gb"`
 	MaptypeOverride string   `json:"maptype_override"`
 	Maptypes        []string `json:"maptypes"`
 	FetchThreads    int      `json:"fetch_threads"`
 	TextureZoom     int      `json:"texture_zoom"`
 	AirportZoom     int      `json:"airport_zoom"`
+	AutoDetail      bool     `json:"auto_detail"`
+	TownZoom        int      `json:"town_zoom"`
 	Textures        string   `json:"textures"`
 	SquareWorkers   int      `json:"square_workers"`
 	TextureWorkers  int      `json:"texture_workers"`
 	Ring            int      `json:"ring"`
 	AutoStart       bool     `json:"auto_start"`
 	AutoReload      bool     `json:"auto_reload"`
-	SceneryBudgetGB int      `json:"scenery_budget_gb"`
+	DiskLimitGB     int      `json:"disk_limit_gb"`
 	MinFreeGB       int      `json:"min_free_gb"`
+	Brightness      int      `json:"photo_brightness"`
+	Contrast        int      `json:"photo_contrast"`
+	Saturation      int      `json:"photo_saturation"`
+	Warmth          int      `json:"photo_warmth"`
 	AutoOpenUI      bool     `json:"auto_open_ui"`
 }
 
@@ -37,20 +42,25 @@ func configViewFrom(cfg *config.Config) ConfigView {
 	return ConfigView{
 		XplanePath:      cfg.Paths.XplanePath,
 		CacheDir:        cfg.Paths.CacheDir,
-		FileCacheSizeGB: cfg.Cache.FileCacheSizeGB,
 		MaptypeOverride: cfg.AutoOrtho.MaptypeOverride,
 		Maptypes:        provider.Names(),
 		FetchThreads:    cfg.AutoOrtho.FetchThreads,
 		TextureZoom:     cfg.Live.TextureZoom,
 		AirportZoom:     cfg.Live.AirportZoom,
+		AutoDetail:      cfg.Live.AutoDetail,
+		TownZoom:        cfg.Live.TownZoom,
 		Textures:        cfg.Live.Textures,
 		SquareWorkers:   cfg.Live.SquareWorkers,
 		TextureWorkers:  cfg.Live.TextureWorkers,
 		Ring:            cfg.Live.Ring,
 		AutoStart:       cfg.Live.AutoStart,
 		AutoReload:      cfg.Live.AutoReload,
-		SceneryBudgetGB: cfg.Live.SceneryBudgetGB,
+		DiskLimitGB:     cfg.Live.DiskLimitGB,
 		MinFreeGB:       cfg.Live.MinFreeGB,
+		Brightness:      cfg.Live.Brightness,
+		Contrast:        cfg.Live.Contrast,
+		Saturation:      cfg.Live.Saturation,
+		Warmth:          cfg.Live.Warmth,
 		AutoOpenUI:      cfg.General.AutoOpenUI,
 	}
 }
@@ -64,6 +74,9 @@ type Stats struct {
 // Snapshot is the full state sent as the first message on every new
 // WebSocket connection, so a reloaded tab shows the real state at once.
 type Snapshot struct {
+	// Build names the dashboard page this app serves; a page with another
+	// one is from before an update and reloads itself.
+	Build   string     `json:"build"`
 	Running bool       `json:"running"`
 	Config  ConfigView `json:"config"`
 	Live    LiveView   `json:"live"`
@@ -124,6 +137,7 @@ func (s *AppState) Snapshot() Snapshot {
 	copy(logs, s.logRing)
 	s.mu.Unlock()
 	return Snapshot{
+		Build:   pageBuild,
 		Running: s.engine.Running(),
 		Config:  cfgView,
 		Live:    s.engine.Live(),

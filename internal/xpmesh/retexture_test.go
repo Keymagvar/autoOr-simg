@@ -71,7 +71,7 @@ func TestRetextureWatertight(t *testing.T) {
 // mixed asks for zoom 18 in a few small boxes, one across the square's
 // border, on zoom 16.
 func mixed(west, south float64) Options {
-	return Options{Zoom: 16, FineZoom: 18, Maptype: "BI", Fine: func(w, s, e, n float64) bool {
+	return Options{Zoom: 16, FineZoom: 18, Maptype: "BI", Fine: func(w, s, e, n float64, _ int) bool {
 		for _, c := range [][2]float64{{0.3, 0.75}, {0.62, 0.41}, {0.999, 0.5}, {0.1, 0.1}} {
 			x, y := west+c[0], south+c[1]
 			if w < x+0.03 && e > x-0.03 && s < y+0.02 && n > y-0.02 {

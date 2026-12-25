@@ -42,6 +42,13 @@ type Live struct {
 	// AirportZoom is the sharper zoom used around airports; 0, or anything
 	// not above TextureZoom, means the same zoom everywhere.
 	AirportZoom int
+	// AutoDetail builds each texture only as sharp as X-Plane shows it from
+	// the aircraft's distance and height, and gives towns up to TownZoom;
+	// fields and forest stay at TextureZoom.
+	AutoDetail bool
+	// TownZoom is the zoom of towns with AutoDetail; 0, or anything not
+	// above TextureZoom, means the same as the countryside.
+	TownZoom int
 	// Textures is "full" (download every texture) or "neutral" (grey
 	// placeholders only: mesh testing without downloads).
 	Textures string
@@ -57,12 +64,20 @@ type Live struct {
 	// (or the aircraft is moved far) if the area it loaded was built
 	// after it loaded it.
 	AutoReload bool
-	// SceneryBudgetGB caps the photo textures written into the packs.
-	SceneryBudgetGB int
+	// DiskLimitGB caps downloaded photos and scenery textures together.
+	DiskLimitGB int
 	// MinFreeGB pauses all building and downloads when either disk (cache
 	// or X-Plane) has less free space than this.
 	MinFreeGB int
+	// Changes to the photos, -50 to 50; 0 leaves them as they are.
+	Brightness int
+	Contrast   int
+	Saturation int
+	Warmth     int
 }
+
+// defaultDiskLimitGB holds about four flights plus the current one.
+const defaultDiskLimitGB = 70
 
 type Compression struct {
 	Compressor string // "ISPC" or "STB"
@@ -72,10 +87,6 @@ type Compression struct {
 type FlightData struct {
 	WebUIPort     int
 	XPlaneUDPPort int
-}
-
-type Cache struct {
-	FileCacheSizeGB int
 }
 
 type Memory struct {
@@ -91,7 +102,6 @@ type Config struct {
 	Live        Live
 	Compression Compression
 	FlightData  FlightData
-	Cache       Cache
 	Memory      Memory
 
 	XplaneCustomSceneryPath string
@@ -131,19 +141,20 @@ func Default() (*Config, error) {
 			FetchThreads: 128,
 		},
 		Live: Live{
-			TextureZoom:     16,
-			AirportZoom:     18,
-			Textures:        "full",
-			SquareWorkers:   2,
-			TextureWorkers:  8,
-			Ring:            1,
-			AutoStart:       true,
-			SceneryBudgetGB: 60,
-			MinFreeGB:       10,
+			TextureZoom:    16,
+			AirportZoom:    18,
+			AutoDetail:     true,
+			TownZoom:       17,
+			Textures:       "full",
+			SquareWorkers:  2,
+			TextureWorkers: 8,
+			Ring:           1,
+			AutoStart:      true,
+			DiskLimitGB:    defaultDiskLimitGB,
+			MinFreeGB:      10,
 		},
 		Compression: Compression{Compressor: "ISPC", Format: "BC1"},
 		FlightData:  FlightData{WebUIPort: 5000, XPlaneUDPPort: 49000},
-		Cache:       Cache{FileCacheSizeGB: 30},
 		Memory:      Memory{SoftPercent: 0.50, HardPercent: 0.70, CriticalPercent: 0.85},
 	}, nil
 }
@@ -203,14 +214,28 @@ func (c *Config) applyIni(doc *iniDoc) {
 	l := doc.section("live")
 	setInt(&c.Live.TextureZoom, l, "texture_zoom")
 	setInt(&c.Live.AirportZoom, l, "airport_zoom")
+	setBool(&c.Live.AutoDetail, l, "auto_detail")
+	setInt(&c.Live.TownZoom, l, "town_zoom")
 	setStr(&c.Live.Textures, l, "textures")
 	setInt(&c.Live.SquareWorkers, l, "square_workers")
 	setInt(&c.Live.TextureWorkers, l, "texture_workers")
 	setInt(&c.Live.Ring, l, "ring")
 	setBool(&c.Live.AutoStart, l, "auto_start")
 	setBool(&c.Live.AutoReload, l, "auto_reload")
-	setInt(&c.Live.SceneryBudgetGB, l, "scenery_budget_gb")
+	if _, ok := l.get("disk_limit_gb"); ok {
+		setInt(&c.Live.DiskLimitGB, l, "disk_limit_gb")
+	} else {
+		// Before there was one limit there were two; keep to a smaller sum.
+		photos, scenery := 30, 60
+		setInt(&photos, doc.section("cache"), "file_cache_size")
+		setInt(&scenery, l, "scenery_budget_gb")
+		c.Live.DiskLimitGB = min(photos+scenery, defaultDiskLimitGB)
+	}
 	setInt(&c.Live.MinFreeGB, l, "min_free_gb")
+	setInt(&c.Live.Brightness, l, "photo_brightness")
+	setInt(&c.Live.Contrast, l, "photo_contrast")
+	setInt(&c.Live.Saturation, l, "photo_saturation")
+	setInt(&c.Live.Warmth, l, "photo_warmth")
 
 	pd := doc.section("pydds")
 	setStr(&c.Compression.Compressor, pd, "compressor")
@@ -219,9 +244,6 @@ func (c *Config) applyIni(doc *iniDoc) {
 	fd := doc.section("flightdata")
 	setInt(&c.FlightData.WebUIPort, fd, "webui_port")
 	setInt(&c.FlightData.XPlaneUDPPort, fd, "xplane_udp_port")
-
-	ca := doc.section("cache")
-	setInt(&c.Cache.FileCacheSizeGB, ca, "file_cache_size")
 
 	me := doc.section("memory")
 	setFloat(&c.Memory.SoftPercent, me, "soft_percent")
@@ -233,6 +255,7 @@ func (c *Config) applyIni(doc *iniDoc) {
 func (c *Config) Validate() {
 	c.Live.TextureZoom = min(max(c.Live.TextureZoom, 12), 19)
 	c.Live.AirportZoom = min(max(c.Live.AirportZoom, 0), 19)
+	c.Live.TownZoom = min(max(c.Live.TownZoom, 0), 19)
 	if c.Live.Textures != "neutral" {
 		c.Live.Textures = "full"
 	}
@@ -242,9 +265,11 @@ func (c *Config) Validate() {
 	c.AutoOrtho.FetchThreads = min(max(c.AutoOrtho.FetchThreads, 1), 256)
 	// Limits are never off: a cap that can be disabled is how the old
 	// cache reached 133 GB.
-	c.Cache.FileCacheSizeGB = min(max(c.Cache.FileCacheSizeGB, 2), 2000)
-	c.Live.SceneryBudgetGB = min(max(c.Live.SceneryBudgetGB, 5), 4000)
+	c.Live.DiskLimitGB = min(max(c.Live.DiskLimitGB, 10), 6000)
 	c.Live.MinFreeGB = min(max(c.Live.MinFreeGB, 2), 500)
+	for _, v := range []*int{&c.Live.Brightness, &c.Live.Contrast, &c.Live.Saturation, &c.Live.Warmth} {
+		*v = min(max(*v, -50), 50)
+	}
 }
 
 // Maptype is the provider to use.
@@ -301,14 +326,20 @@ func (c *Config) Save() error {
 	l := doc.section("live")
 	l.set("texture_zoom", strconv.Itoa(c.Live.TextureZoom))
 	l.set("airport_zoom", strconv.Itoa(c.Live.AirportZoom))
+	l.set("auto_detail", boolStr(c.Live.AutoDetail))
+	l.set("town_zoom", strconv.Itoa(c.Live.TownZoom))
 	l.set("textures", c.Live.Textures)
 	l.set("square_workers", strconv.Itoa(c.Live.SquareWorkers))
 	l.set("texture_workers", strconv.Itoa(c.Live.TextureWorkers))
 	l.set("ring", strconv.Itoa(c.Live.Ring))
 	l.set("auto_start", boolStr(c.Live.AutoStart))
 	l.set("auto_reload", boolStr(c.Live.AutoReload))
-	l.set("scenery_budget_gb", strconv.Itoa(c.Live.SceneryBudgetGB))
+	l.set("disk_limit_gb", strconv.Itoa(c.Live.DiskLimitGB))
 	l.set("min_free_gb", strconv.Itoa(c.Live.MinFreeGB))
+	l.set("photo_brightness", strconv.Itoa(c.Live.Brightness))
+	l.set("photo_contrast", strconv.Itoa(c.Live.Contrast))
+	l.set("photo_saturation", strconv.Itoa(c.Live.Saturation))
+	l.set("photo_warmth", strconv.Itoa(c.Live.Warmth))
 
 	pd := doc.section("pydds")
 	pd.set("compressor", c.Compression.Compressor)
@@ -317,9 +348,6 @@ func (c *Config) Save() error {
 	fd := doc.section("flightdata")
 	fd.set("webui_port", strconv.Itoa(c.FlightData.WebUIPort))
 	fd.set("xplane_udp_port", strconv.Itoa(c.FlightData.XPlaneUDPPort))
-
-	ca := doc.section("cache")
-	ca.set("file_cache_size", strconv.Itoa(c.Cache.FileCacheSizeGB))
 
 	me := doc.section("memory")
 	me.set("soft_percent", strconv.FormatFloat(c.Memory.SoftPercent, 'f', -1, 64))

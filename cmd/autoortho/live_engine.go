@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"autoOr-simg/internal/config"
+	"autoOr-simg/internal/gpumem"
 	"autoOr-simg/internal/live"
 	"autoOr-simg/internal/logging"
+	"autoOr-simg/internal/tile"
 	"autoOr-simg/internal/webui"
 	"autoOr-simg/internal/xpmesh"
 	"autoOr-simg/internal/xpplugin"
@@ -49,6 +51,8 @@ type liveEngine struct {
 	route      *live.Route // kept across Stop/Start
 	reloader   live.Reloader
 	lastReload time.Time
+	gpu        gpumem.Usage
+	reloadNote string // "", "held" or "skipped": the automatic reload and video memory
 }
 
 func newLiveEngine(cfg *config.Config, simulate, at string) *liveEngine {
@@ -66,18 +70,20 @@ func (e *liveEngine) Start() error {
 		return fmt.Errorf("%s", e.lastErr)
 	}
 	m, err := live.New(live.Config{
-		XPlanePath:        e.cfg.Paths.XplanePath,
-		Opt:               xpmesh.Options{Zoom: e.cfg.Live.TextureZoom, FineZoom: e.cfg.Live.AirportZoom, Maptype: e.cfg.Maptype()},
-		Workers:           e.cfg.Live.SquareWorkers,
-		Textures:          e.cfg.Live.Textures,
-		TexWorkers:        e.cfg.Live.TextureWorkers,
-		CacheDir:          e.cfg.Paths.CacheDir,
-		FetchThreads:      e.cfg.AutoOrtho.FetchThreads,
-		Ring:              e.cfg.Live.Ring,
-		CacheLimitBytes:   int64(e.cfg.Cache.FileCacheSizeGB) << 30,
-		SceneryLimitBytes: int64(e.cfg.Live.SceneryBudgetGB) << 30,
-		MinFreeBytes:      int64(e.cfg.Live.MinFreeGB) << 30,
-		Log:               e.log,
+		XPlanePath:   e.cfg.Paths.XplanePath,
+		Opt:          xpmesh.Options{Zoom: e.cfg.Live.TextureZoom, FineZoom: e.cfg.Live.AirportZoom, Maptype: e.cfg.Maptype()},
+		AutoDetail:   e.cfg.Live.AutoDetail,
+		TownZoom:     e.cfg.Live.TownZoom,
+		Workers:      e.cfg.Live.SquareWorkers,
+		Textures:     e.cfg.Live.Textures,
+		TexWorkers:   e.cfg.Live.TextureWorkers,
+		CacheDir:     e.cfg.Paths.CacheDir,
+		FetchThreads: e.cfg.AutoOrtho.FetchThreads,
+		Ring:         e.cfg.Live.Ring,
+		LimitBytes:   int64(e.cfg.Live.DiskLimitGB) << 30,
+		MinFreeBytes: int64(e.cfg.Live.MinFreeGB) << 30,
+		Color:        tile.Color{Brightness: e.cfg.Live.Brightness, Contrast: e.cfg.Live.Contrast, Saturation: e.cfg.Live.Saturation, Warmth: e.cfg.Live.Warmth},
+		Log:          e.log,
 	})
 	if err != nil {
 		e.lastErr = err.Error()
@@ -132,13 +138,16 @@ func (e *liveEngine) Start() error {
 
 	e.running, e.cancel, e.done, e.mgr, e.client, e.source, e.lastErr = true, cancel, done, m, client, source, ""
 	e.connected = connected
+	e.reloadNote = ""
 	e.reloader = live.Reloader{} // the first X-Plane update counts as a new connection
 	e.log.Info("live mode started",
-		"packs", m.BaseDir(), "zoom", e.cfg.Live.TextureZoom, "airport_zoom", e.cfg.Live.AirportZoom, "maptype", e.cfg.Maptype(),
+		"packs", m.BaseDir(), "zoom", e.cfg.Live.TextureZoom, "airport_zoom", e.cfg.Live.AirportZoom,
+		"auto_detail", e.cfg.Live.AutoDetail, "town_zoom", e.cfg.Live.TownZoom, "maptype", e.cfg.Maptype(),
 		"textures", e.cfg.Live.Textures, "square_workers", e.cfg.Live.SquareWorkers,
 		"texture_workers", e.cfg.Live.TextureWorkers, "fetch_threads", e.cfg.AutoOrtho.FetchThreads,
 		"ring", e.cfg.Live.Ring, "udp", client.XPAddr,
-		"cache_limit_gb", e.cfg.Cache.FileCacheSizeGB, "scenery_budget_gb", e.cfg.Live.SceneryBudgetGB, "min_free_gb", e.cfg.Live.MinFreeGB)
+		"disk_limit_gb", e.cfg.Live.DiskLimitGB,
+		"photo_colours", fmt.Sprintf("brightness %d contrast %d saturation %d warmth %d", e.cfg.Live.Brightness, e.cfg.Live.Contrast, e.cfg.Live.Saturation, e.cfg.Live.Warmth), "min_free_gb", e.cfg.Live.MinFreeGB)
 	return nil
 }
 
@@ -149,6 +158,7 @@ func (e *liveEngine) follow(ctx context.Context, m *live.Manager, source func() 
 	defer tick.Stop()
 	was := false
 	waitingLogged := false
+	var gpuAt time.Time
 	for {
 		p := source()
 		now := connected()
@@ -165,14 +175,36 @@ func (e *liveEngine) follow(ctx context.Context, m *live.Manager, source func() 
 		if p.Valid() {
 			m.Update(p)
 		}
+		if time.Since(gpuAt) >= 6*time.Second {
+			u := gpumem.Read()
+			gpuAt = time.Now()
+			e.mu.Lock()
+			e.gpu = u
+			e.mu.Unlock()
+		}
 		if e.cfg.Live.AutoReload && e.simulate == "" {
 			settled, newest := m.WindowState(p.Lat, p.Lon)
 			e.mu.Lock()
-			send, why := e.reloader.Step(time.Now(), now, p, settled, newest)
+			gpu, noteWas := e.gpu, e.reloadNote
+			act := e.reloader.Step(time.Now(), now, p, settled, newest, reloadRoom(gpu))
+			switch {
+			case act == live.ReloadHeld:
+				e.reloadNote = "held"
+			case act == live.ReloadSkip:
+				e.reloadNote = "skipped"
+			case act == live.ReloadSend || e.reloadNote == "held":
+				e.reloadNote = ""
+			}
 			e.mu.Unlock()
-			if send {
-				e.log.Info("asking X-Plane to reload its scenery", "why", why)
+			mem := []any{"free_mb", gpu.Free() >> 20, "needed_mb", int64(live.ReloadNeedFree) >> 20, "total_mb", gpu.Total >> 20}
+			switch {
+			case act == live.ReloadSend:
+				e.log.Info("asking X-Plane to reload its scenery", append([]any{"why", "squares around the aircraft were written after X-Plane loaded them"}, mem...)...)
 				e.sendReload()
+			case act == live.ReloadHeld && noteWas != "held":
+				e.log.Warn("scenery reload held: too little free video memory, X-Plane could crash", mem...)
+			case act == live.ReloadSkip:
+				e.log.Warn("scenery reload skipped: video memory stayed short; reload from the dashboard if the ground is missing", mem...)
 			}
 		}
 		select {
@@ -182,6 +214,10 @@ func (e *liveEngine) follow(ctx context.Context, m *live.Manager, source func() 
 		}
 	}
 }
+
+// reloadRoom reports whether a scenery reload has enough free video
+// memory. A card that can't be read doesn't block reloads.
+func reloadRoom(u gpumem.Usage) bool { return !u.Known() || u.Free() >= live.ReloadNeedFree }
 
 func (e *liveEngine) Stop() {
 	e.mu.Lock()
@@ -221,9 +257,11 @@ func (e *liveEngine) EvictIdle() int {
 func (e *liveEngine) Live() webui.LiveView {
 	e.mu.Lock()
 	running, m, source, connected, lastErr := e.running, e.mgr, e.source, e.connected, e.lastErr
-	lastReload := e.lastReload
+	lastReload, gpu, note := e.lastReload, e.gpu, e.reloadNote
 	e.mu.Unlock()
 	v := webui.LiveView{Running: running, Squares: []webui.SquareView{}, Error: lastErr}
+	v.GPU = webui.GPUView{UsedBytes: gpu.Used, TotalBytes: gpu.Total, Low: !reloadRoom(gpu)}
+	v.ReloadNote = note
 	if !lastReload.IsZero() {
 		v.LastReload = lastReload.Unix()
 	}
@@ -258,7 +296,9 @@ func (e *liveEngine) Live() webui.LiveView {
 	v.Textures.Low = ts.Low
 	pr := m.Progress()
 	v.Textures.NearKm = live.FullDetailKm
+	v.Textures.Auto, v.Textures.HeightZoom = m.AutoDetail(), m.HeightZoom()
 	v.Textures.FarNeeded, v.Textures.FarBuilt = pr.FarNeeded, pr.FarBuilt
+	v.Textures.RouteNeeded, v.Textures.RouteBuilt, v.Textures.Recolor = pr.RouteNeeded, pr.RouteBuilt, pr.Recolor
 	for _, z := range pr.Near {
 		v.Textures.Near = append(v.Textures.Near, webui.ZoomView{Zoom: z.Zoom, Needed: z.Needed, Full: z.Full})
 	}
@@ -267,8 +307,8 @@ func (e *liveEngine) Live() webui.LiveView {
 	}
 	d := m.Disk()
 	v.Disk = webui.DiskView{
-		CacheBytes: d.CacheBytes, CacheLimit: d.CacheLimit,
-		SceneryBytes: d.SceneryBytes, SceneryLimit: d.SceneryLimit,
+		Limit: d.Limit, CacheBytes: d.CacheBytes, SceneryBytes: d.SceneryBytes,
+		Shrunk: d.Shrunk, Tight: d.Tight,
 		FreeBytes: d.FreeBytes, MinFree: d.MinFree,
 		CacheFreed: d.CacheFreed, SceneryFreed: d.SceneryFreed,
 		HorizonKm: d.HorizonKm, Paused: d.Paused,
@@ -391,6 +431,17 @@ func (e *liveEngine) ClearRoute() {
 	}
 }
 
+// Trim runs the disk clean-up now.
+func (e *liveEngine) Trim() (int64, error) {
+	e.mu.Lock()
+	m := e.mgr
+	e.mu.Unlock()
+	if m == nil || !e.Running() {
+		return 0, errors.New("start live mode first")
+	}
+	return m.Trim(), nil
+}
+
 // ReloadScenery sends X-Plane its reload-scenery command (dashboard button).
 func (e *liveEngine) ReloadScenery() error {
 	e.mu.Lock()
@@ -405,7 +456,9 @@ func (e *liveEngine) ReloadScenery() error {
 	if connected == nil || !connected() {
 		return fmt.Errorf("X-Plane is not connected")
 	}
-	e.log.Info("asking X-Plane to reload its scenery", "why", "requested from the dashboard")
+	gpu := gpumem.Read()
+	e.log.Info("asking X-Plane to reload its scenery", "why", "requested from the dashboard",
+		"free_mb", gpu.Free()>>20, "total_mb", gpu.Total>>20)
 	return e.sendReload()
 }
 
@@ -420,7 +473,7 @@ func (e *liveEngine) sendReload() error {
 	now := time.Now()
 	e.mu.Lock()
 	e.reloader.Sent(now)
-	e.lastReload = now
+	e.lastReload, e.reloadNote = now, ""
 	e.mu.Unlock()
 	return nil
 }

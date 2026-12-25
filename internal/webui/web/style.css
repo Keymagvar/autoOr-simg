@@ -693,7 +693,7 @@ label.checkbox input { width: auto; display: inline; accent-color: var(--accent)
 @media (min-width: 1500px) {
   main {
     grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "flight live setup" "flight live stats" "log log log";
+    grid-template-areas: "flight live setup" "flight live stats" "color live stats" "log log log";
     gap: 12px;
     padding: 12px 1.5vw;
   }
@@ -702,6 +702,7 @@ label.checkbox input { width: auto; display: inline; accent-color: var(--accent)
   #block-setup { grid-area: setup; }
   #block-stats { grid-area: stats; align-self: stretch; }
   #block-log { grid-area: log; }
+  #block-color { grid-area: color; }
   .block { padding: 12px 14px; }
   .block h2 { margin-bottom: 10px; }
   .flight-grid { grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; }
@@ -726,6 +727,23 @@ label.checkbox input { width: auto; display: inline; accent-color: var(--accent)
   #block-live label:not(.checkbox) > .hint { grid-column: 1 / -1; grid-row: 2; margin-top: 2px; font-size: 10.5px; }
   label input, label select { padding: 4px 7px; }
   #block-setup label.inline-field { grid-template-columns: minmax(0, 1fr) auto; }
-  #cfg-file_cache_size_gb { width: 72px; flex: none; }
+  #cfg-disk_limit_gb { width: 72px; flex: none; }
   .hint { line-height: 1.3; }
 }
+
+/* Photo colours */
+.color-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+.color-preview.hidden { display: none; }
+.color-preview figure { margin: 0; }
+.color-preview img { display: block; width: 100%; aspect-ratio: 3 / 2; border-radius: 4px; }
+.color-preview figcaption { color: var(--muted); font-size: 11px; margin-top: 3px; }
+#block-color .color-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 34px; align-items: center; gap: 8px; margin: 4px 0; }
+#block-color .color-row input { width: 100%; margin: 0; }
+.color-val { text-align: right; font-variant-numeric: tabular-nums; }
+.color-buttons { display: flex; gap: 6px; margin: 6px 0; }
+.hint.hidden { display: none; }
+
+/* Values such as "970 MB / 31852 MB" keep their own order on the
+   right-to-left page. */
+[dir="rtl"] .stat-row > :last-child,
+[dir="rtl"] input { unicode-bidi: plaintext; }

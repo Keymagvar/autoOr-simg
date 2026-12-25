@@ -4,9 +4,7 @@
 # internal/native/dxt_cgo.go) laid out side by side, then tarred up.
 #
 # No root, no package manager, works from any directory on any distro —
-# per DESIGN.md §13's decision. libfuse3 itself is NOT bundled (and can't
-# be): it's a dlopen'd system dependency the user installs once, same as
-# every FUSE-based tool in any language.
+# see DESIGN.md §13.
 #
 # New build-time (not runtime) dependency as of the systray session
 # (DESIGN.md §14): internal/tray needs an AppIndicator dev package to
@@ -47,7 +45,7 @@ cd "$REPO_ROOT"
 CGO_ENABLED=1 go build -trimpath $TRAY_TAGS -ldflags "-X main.version=$VERSION" -o "$STAGE_DIR/autoOr-simg" ./cmd/autoortho
 
 cp "$REPO_ROOT/internal/native/testdata/lib/linux/libispc_texcomp.so" "$STAGE_DIR/lib/linux/"
-cp "$REPO_ROOT/internal/webui/web/logo.png" "$STAGE_DIR/autoOr-simg.png"
+cp "$SCRIPT_DIR/assets/autoOr-simg-256.png" "$STAGE_DIR/autoOr-simg.png"
 cp "$SCRIPT_DIR/autoOr-simg.desktop" "$STAGE_DIR/"
 cp "$SCRIPT_DIR/install.sh" "$STAGE_DIR/"
 cp "$SCRIPT_DIR/README.txt" "$STAGE_DIR/"

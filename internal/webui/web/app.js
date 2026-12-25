@@ -4,11 +4,12 @@
 // own label/state on click.
 
 let ws;
+const PAGE_BUILD = document.querySelector('meta[name="page-build"]').content;
 let state = null;
 
 function send(action, data) {
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ action, data }));
+    ws.send(JSON.stringify({ action, data, build: PAGE_BUILD }));
   }
 }
 
@@ -27,8 +28,10 @@ function connect() {
     const msg = JSON.parse(evt.data);
     switch (msg.type) {
       case 'snapshot':
+        if (reloadIfUpdated(msg.data.build)) return;
         state = msg.data;
         renderAll();
+        showUpdated();
         send('route_list');
         break;
       case 'flight_plans':
@@ -59,17 +62,32 @@ function connect() {
         renderConfig();
         flashSaveStatus(t('status.saved'));
         break;
-      case 'cache_cleaned':
-        flashSaveStatus(t('status.cache_cleaned', {
-          n: msg.data.files_removed,
-          mb: (msg.data.bytes_freed / 1048576).toFixed(1),
-        }));
+      case 'trimmed':
+        flashSaveStatus(t('status.trimmed', { mb: (msg.data.bytes_freed / 1048576).toFixed(0) }));
         break;
       case 'error':
         flashSaveStatus(t('status.error', { msg: msg.data }), true);
         break;
     }
   };
+}
+
+// The app was updated while this tab stayed open: load its new page. Once
+// per build, so that a page some cache keeps serving cannot loop.
+function reloadIfUpdated(build) {
+  if (build === PAGE_BUILD || sessionStorage.getItem('reloaded-for') === build) return false;
+  sessionStorage.setItem('reloaded-for', build);
+  const unsaved = document.getElementById('btn-save').classList.contains('save-dirty');
+  sessionStorage.setItem('page-updated', unsaved ? 'unsaved' : 'clean');
+  location.reload();
+  return true;
+}
+
+function showUpdated() {
+  const how = sessionStorage.getItem('page-updated');
+  if (!how) return;
+  sessionStorage.removeItem('page-updated');
+  flashSaveStatus(t(how === 'unsaved' ? 'status.page_updated_unsaved' : 'status.page_updated'));
 }
 
 function setStatusText(text) {
@@ -98,6 +116,12 @@ function renderRunState() {
 const TEXTURE_ZOOMS = [14, 15, 16, 17, 18];
 // Sharper zoom around airports; 0 = same as everywhere else.
 const AIRPORT_ZOOMS = [0, 17, 18, 19];
+// Zoom of towns with automatic detail; 0 = same as the countryside.
+const TOWN_ZOOMS = [0, 16, 17, 18];
+
+function syncTownZoom() {
+  document.getElementById('cfg-town_zoom').disabled = !document.getElementById('cfg-auto_detail').checked;
+}
 
 const PROVIDER_NAMES = {
   ARC: 'ArcGIS (Esri)', BI: 'Bing', EOX: 'Sentinel-2 cloudless (10 m)', FIREFLY: 'Esri Firefly',
@@ -130,7 +154,6 @@ function renderConfig() {
   detectedUsername = detectUsername(c);
   setPathInputValue('cfg-xplane_path', c.xplane_path);
   setPathInputValue('cfg-cache_dir', c.cache_dir);
-  setVal('cfg-file_cache_size_gb', c.file_cache_size_gb);
   document.getElementById('cfg-auto_open_ui').checked = !!c.auto_open_ui;
 
   const maptypes = c.maptypes || [];
@@ -139,6 +162,10 @@ function renderConfig() {
   populateSelect('cfg-texture_zoom', TEXTURE_ZOOMS, c.texture_zoom, zoomLabel);
   populateSelect('cfg-airport_zoom', AIRPORT_ZOOMS, c.airport_zoom,
     (z) => (z ? zoomLabel(z) : t('live.airport_zoom_same')));
+  populateSelect('cfg-town_zoom', TOWN_ZOOMS, c.town_zoom,
+    (z) => (z ? zoomLabel(z) : t('live.airport_zoom_same')));
+  document.getElementById('cfg-auto_detail').checked = !!c.auto_detail;
+  syncTownZoom();
   setVal('cfg-textures', c.textures);
   setVal('cfg-ring', c.ring);
   setVal('cfg-square_workers', c.square_workers);
@@ -146,8 +173,10 @@ function renderConfig() {
   setVal('cfg-fetch_threads', c.fetch_threads);
   document.getElementById('cfg-auto_start').checked = !!c.auto_start;
   document.getElementById('cfg-auto_reload').checked = !!c.auto_reload;
-  setVal('cfg-scenery_budget_gb', c.scenery_budget_gb);
+  setVal('cfg-disk_limit_gb', c.disk_limit_gb);
   setVal('cfg-min_free_gb', c.min_free_gb);
+  for (const k of PHOTO_COLOURS) setVal(`cfg-photo_${k}`, c[`photo_${k}`] || 0);
+  updateColorPreview();
 
   // Values above came from the server, not the user: nothing to save yet.
   markSaveDirty(false);
@@ -188,35 +217,88 @@ function fmtGB(b) {
   return `${(b / (1 << 30)).toFixed(1)} GB`;
 }
 
+// --- Photo colours --------------------------------------------------------
+
+const PHOTO_COLOURS = ['brightness', 'contrast', 'saturation', 'warmth'];
+let colorSample = 0;
+let colorShown = '';
+let colorBusy = false;
+
+// The server applies the sliders with the code that builds the textures. One
+// request at a time; the newest slider positions follow when it is done.
+function updateColorPreview() {
+  const v = PHOTO_COLOURS.map((k) => document.getElementById(`cfg-photo_${k}`).value);
+  PHOTO_COLOURS.forEach((k, i) => {
+    document.getElementById(`val-photo_${k}`).textContent = v[i] > 0 ? `+${v[i]}` : v[i];
+  });
+  const before = `/api/color-preview?n=${colorSample}`;
+  const after = `${before}&b=${v[0]}&c=${v[1]}&s=${v[2]}&w=${v[3]}`;
+  if (colorBusy || colorShown === after) return;
+  colorBusy = true;
+  const img = document.getElementById('color-after');
+  const orig = document.getElementById('color-before');
+  const done = (ok) => {
+    colorBusy = false;
+    colorShown = after;
+    document.getElementById('color-none').classList.toggle('hidden', ok);
+    document.querySelector('.color-preview').classList.toggle('hidden', !ok);
+    if (ok) {
+      updateColorPreview();
+    } else { // the first photos may come in meanwhile
+      setTimeout(() => { colorShown = ''; updateColorPreview(); }, 15000);
+    }
+  };
+  img.onload = () => {
+    if (orig.dataset.src !== before) {
+      orig.dataset.src = before;
+      orig.src = before;
+    }
+    done(true);
+  };
+  img.onerror = () => done(false);
+  img.src = after;
+}
+
+function setupColorPreview() {
+  for (const k of PHOTO_COLOURS) {
+    document.getElementById(`cfg-photo_${k}`).addEventListener('input', updateColorPreview);
+  }
+  document.getElementById('btn-color-next').onclick = () => { colorSample++; updateColorPreview(); };
+  document.getElementById('btn-color-reset').onclick = () => {
+    for (const k of PHOTO_COLOURS) document.getElementById(`cfg-photo_${k}`).value = 0;
+    markSaveDirty(true);
+    updateColorPreview();
+  };
+}
+
 function renderDisk() {
   const d = (state.live && state.live.running && state.live.disk) || null;
   const set = (id, v) => { document.getElementById(id).textContent = v; };
-  const bar = (id, used, limit) => {
-    const el = document.getElementById(id);
-    const pct = limit ? Math.min(100, 100 * used / limit) : 0;
-    el.style.width = `${pct.toFixed(1)}%`;
-    el.classList.toggle('warn', pct >= 90);
+  const note = (id, text) => {
+    set(id, text);
+    document.getElementById(id).classList.toggle('hidden', !text);
   };
-  if (!d || !d.cache_limit) {
-    for (const id of ['stat-cache', 'stat-scenery', 'stat-free', 'stat-freed']) set(id, '-');
-    bar('cache-bar-fill', 0, 0);
-    bar('scenery-bar-fill', 0, 0);
-    document.getElementById('disk-paused').classList.add('hidden');
-    document.getElementById('disk-horizon').classList.add('hidden');
+  const bar = document.getElementById('disk-bar-fill');
+  if (!d || !d.limit) {
+    for (const id of ['stat-disk', 'stat-cache', 'stat-scenery', 'stat-free', 'stat-freed']) set(id, '-');
+    bar.style.width = '0%';
+    for (const id of ['disk-paused', 'disk-tight', 'disk-horizon']) note(id, '');
     return;
   }
-  set('stat-cache', `${fmtGB(d.cache_bytes)} / ${fmtGB(d.cache_limit)}`);
-  set('stat-scenery', `${fmtGB(d.scenery_bytes)} / ${fmtGB(d.scenery_limit)}`);
+  const used = d.cache_bytes + d.scenery_bytes;
+  const pct = Math.min(100, 100 * used / d.limit);
+  set('stat-disk', `${fmtGB(used)} / ${fmtGB(d.limit)}`);
+  bar.style.width = `${pct.toFixed(1)}%`;
+  bar.classList.toggle('warn', pct >= 95);
+  set('stat-cache', fmtGB(d.cache_bytes));
+  set('stat-scenery', fmtGB(d.scenery_bytes));
   set('stat-free', t('stats.free_val', { free: fmtGB(d.free_bytes), min: fmtGB(d.min_free) }));
-  set('stat-freed', `${fmtGB(d.cache_freed + d.scenery_freed)}`);
-  bar('cache-bar-fill', d.cache_bytes, d.cache_limit);
-  bar('scenery-bar-fill', d.scenery_bytes, d.scenery_limit);
-  const paused = document.getElementById('disk-paused');
-  paused.textContent = d.paused ? t('stats.paused', { why: d.paused }) : '';
-  paused.classList.toggle('hidden', !d.paused);
-  const hz = document.getElementById('disk-horizon');
-  hz.textContent = d.horizon_km ? t('stats.horizon', { km: Math.round(d.horizon_km) }) : '';
-  hz.classList.toggle('hidden', !d.horizon_km);
+  set('stat-freed', t('stats.freed_val', {
+    total: fmtGB(d.cache_freed + d.scenery_freed), n: d.shrunk,
+  }));
+  note('disk-paused', d.paused ? t('stats.paused', { why: d.paused }) : '');
+  note('disk-tight', d.tight ? t('stats.tight') : '');
+  note('disk-horizon', d.horizon_km ? t('stats.horizon', { km: Math.round(d.horizon_km) }) : '');
 }
 
 // --- Flight block ---------------------------------------------------------
@@ -277,6 +359,11 @@ function renderLive() {
   set('ro-tex-busy', tx.building ?? '-');
   set('ro-tex-queued', tx.queued ?? '-');
   renderQuality(tx, p);
+  const pending = document.getElementById('color-pending');
+  pending.textContent = tx.recolor ? t('color.pending', { n: tx.recolor }) : '';
+  pending.classList.toggle('hidden', !tx.recolor);
+  document.getElementById('row-height-zoom').classList.toggle('hidden', !tx.height_zoom);
+  set('ro-height-zoom', tx.height_zoom || '-');
   set('ro-tex-session', tx.degraded_session
     ? t('flight.tex_session_val', { n: tx.built_session || 0, d: tx.degraded_session })
     : String(tx.built_session ?? '-'));
@@ -287,6 +374,13 @@ function renderLive() {
   document.getElementById('reload-info').textContent = lv.last_reload
     ? t('flight.reload_last', { time: new Date(lv.last_reload * 1000).toLocaleTimeString() })
     : '';
+  const note = document.getElementById('reload-note');
+  note.textContent = lv.reload_note ? t(`flight.reload_${lv.reload_note}`) : '';
+  note.classList.toggle('hidden', !lv.reload_note);
+  const gpu = lv.gpu || {};
+  gpuLow = !!gpu.low;
+  const gb = (b) => (b / 2 ** 30).toFixed(1);
+  set('ro-gpu', gpu.total_bytes ? t('flight.gpu_val', { used: gb(gpu.used_bytes), total: gb(gpu.total_bytes) }) : '-');
 
   const err = document.getElementById('live-error');
   err.textContent = lv.error || '';
@@ -314,7 +408,10 @@ function renderQuality(tx, p) {
       const m = 156543.03 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z.zoom);
       rows.push([t('flight.tex_near', { z: z.zoom, m: fmtNum(m, 1) }), z.full, z.needed, zoomColor(z.zoom)]);
     }
-    if (tx.far_needed) rows.push([t('flight.tex_far', { km: tx.near_km }), tx.far_built, tx.far_needed, FAR_COLOR]);
+    if (tx.far_needed) rows.push([t(tx.auto ? 'flight.tex_far_auto' : 'flight.tex_far', { km: tx.near_km }), tx.far_built, tx.far_needed, FAR_COLOR]);
+  }
+  if (tx.mode !== 'neutral' && tx.route_needed) {
+    rows.push([t('flight.tex_route'), tx.route_built || 0, tx.route_needed, ROUTE_COLOR]);
   }
   while (box.children.length > rows.length) box.lastChild.remove();
   while (box.children.length < rows.length) {
@@ -608,8 +705,13 @@ function setupPlugin() {
   });
 }
 
+// Too little free video memory for a scenery reload; set on every render.
+let gpuLow = false;
+
 function setupReload() {
-  document.getElementById('btn-reload').addEventListener('click', () => send('reload_scenery'));
+  document.getElementById('btn-reload').addEventListener('click', () => {
+    if (!gpuLow || window.confirm(t('flight.reload_confirm'))) send('reload_scenery');
+  });
 }
 
 function setupRoute() {
@@ -1353,6 +1455,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setupReload();
   setupPlugin();
 
+  document.getElementById('cfg-auto_detail').addEventListener('change', syncTownZoom);
   document.getElementById('btn-run').onclick = () => send('start');
   document.getElementById('btn-stop').onclick = () =>
     confirmAction(t('confirm.stop_text'), () => send('stop'));
@@ -1360,26 +1463,29 @@ document.addEventListener('DOMContentLoaded', () => {
     confirmAction(t('confirm.restart_text'), () => send('restart'));
   document.getElementById('btn-shutdown').onclick = () =>
     confirmAction(t('confirm.shutdown_text'), () => send('shutdown'));
-  document.getElementById('btn-clean-cache').onclick = () => send('clean_cache');
+  setupColorPreview();
+  document.getElementById('btn-trim').onclick = () => send('trim');
 
   document.getElementById('btn-save').onclick = () => {
     const num = (id) => parseInt(document.getElementById(id).value, 10);
     send('save_config', {
       xplane_path: pathFieldValue('cfg-xplane_path'),
       cache_dir: pathFieldValue('cfg-cache_dir'),
-      file_cache_size_gb: num('cfg-file_cache_size_gb'),
       maptype_override: document.getElementById('cfg-maptype_override').value,
       fetch_threads: num('cfg-fetch_threads'),
       texture_zoom: num('cfg-texture_zoom'),
       airport_zoom: num('cfg-airport_zoom'),
+      auto_detail: document.getElementById('cfg-auto_detail').checked,
+      town_zoom: num('cfg-town_zoom'),
       textures: document.getElementById('cfg-textures').value,
       square_workers: num('cfg-square_workers'),
       texture_workers: num('cfg-texture_workers'),
       ring: num('cfg-ring'),
       auto_start: document.getElementById('cfg-auto_start').checked,
       auto_reload: document.getElementById('cfg-auto_reload').checked,
-      scenery_budget_gb: num('cfg-scenery_budget_gb'),
+      disk_limit_gb: num('cfg-disk_limit_gb'),
       min_free_gb: num('cfg-min_free_gb'),
+      ...Object.fromEntries(PHOTO_COLOURS.map((k) => [`photo_${k}`, num(`cfg-photo_${k}`)])),
       auto_open_ui: document.getElementById('cfg-auto_open_ui').checked,
     });
   };

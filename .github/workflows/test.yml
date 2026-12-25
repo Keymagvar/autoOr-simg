@@ -12,90 +12,35 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # libfuse-dev (not libfuse3-dev): cgofuse (internal/fuse) builds
-      # against the classic FUSE2 header path (-I/usr/include/fuse) by
-      # default — nothing in this repo passes the "fuse3" build tag that
-      # would switch it to /usr/include/fuse3/fuse.h instead. libfuse3-dev
-      # is still genuinely needed at *runtime* (fusermount3, documented in
-      # packaging/linux/README.txt for end users) — this is purely a
-      # build-time header mismatch, both packages coexist fine.
-      # libturbojpeg0-dev: turbojpeg.h for internal/native/jpeg_turbo.go
-      # (the .a itself is vendored under testdata/lib/linux, just not the
-      # header).
-      # libgtk-3-bin/librsvg2-common: not needed to build autoOr-simg itself,
-      # but linuxdeploy's GTK plugin (packaging/linux/build_appimage.sh)
-      # shells out to gtk-update-icon-cache and needs librsvg available to
-      # bundle SVG-backed GTK assets into the AppImage correctly — without
-      # them the bundle can come out subtly incomplete instead of a loud
-      # build failure, which is worse.
-      - run: sudo apt-get update && sudo apt-get install -y libfuse-dev libfuse3-dev libturbojpeg0-dev libayatana-appindicator3-dev libgtk-3-bin librsvg2-common
+      # libturbojpeg0-dev: turbojpeg.h for internal/native/jpeg_turbo.go (the
+      # library itself is in the repo). libayatana-appindicator3-dev: tray icon.
+      # libgtk-3-bin, librsvg2-common: used by linuxdeploy's GTK plugin when it
+      # fills the AppImage; without them the bundle can be quietly incomplete.
+      - run: sudo apt-get update && sudo apt-get install -y libturbojpeg0-dev libayatana-appindicator3-dev libgtk-3-bin librsvg2-common
       - run: go build ./...
       - run: go vet ./...
       - run: go test ./...
-      - name: Build the AppImage via the real release packaging script
-        # Same reasoning as the Windows job below: runs the actual
-        # packaging/linux/build_appimage.sh, not a hand-rolled
-        # re-implementation, so a broken AppDir/AppRun/icon change is
-        # caught here on every push instead of only at release time.
+      - name: Build the AppImage with the release script
         run: VERSION=test-ci bash packaging/linux/build_appimage.sh
-      - name: Run the AppImage for real and verify the web UI + mount come up
-        run: |
-          APPIMAGE="dist/autoOr-simg-x86_64.AppImage"
-          test -x "$APPIMAGE" || { echo "packaging script didn't produce $APPIMAGE"; exit 1; }
+      - name: Run the AppImage and check live mode
+        # --appimage-extract-and-run: the runner has no FUSE 2, which AppImages
+        # normally unpack themselves with. autoOr-simg itself does not use FUSE.
+        run: bash scripts/check_live.sh dist/autoOr-simg-x86_64.AppImage --appimage-extract-and-run
 
-          # Isolated $HOME so this doesn't touch anything real, and so the
-          # fake X-Plane/scenery layout below is the only thing config.Load
-          # can find — same trick the Windows job uses via a fresh
-          # user profile.
-          export HOME="$RUNNER_TEMP/appimage_home"
-          mkdir -p "$HOME/xplane/Custom Scenery"
-          mkdir -p "$HOME/scenery/z_autoortho/scenery/z_ao_test"
-          cat > "$HOME/.autoortho" <<EOF
-          [general]
-          gui = false
-          showconfig = false
-          debug = false
-          auto_open_ui = false
-          enable_tray = false
-
-          [paths]
-          xplane_path = $HOME/xplane
-          scenery_path = $HOME/scenery
-          EOF
-
-          # --appimage-extract-and-run: most CI runners (and a growing
-          # number of real desktops, now that FUSE2 is disappearing from
-          # distros) don't have the FUSE2 AppImages normally self-mount
-          # with. This extracts first and runs directly instead, which is
-          # also exactly the documented fallback for a user on a system
-          # without FUSE2 — so this is testing a real, supported path, not
-          # a CI-only workaround.
-          "./$APPIMAGE" --appimage-extract-and-run run -H > out.log 2> err.log &
-          pid=$!
-          ok=false
-          for i in $(seq 1 30); do
-            sleep 1
-            if curl -fsS -o /dev/null "http://127.0.0.1:5000/"; then ok=true; break; fi
-          done
-          echo "---- stdout ----"; cat out.log || true
-          echo "---- stderr ----"; cat err.log || true
-          if [ "$ok" != true ]; then
-            echo "web UI never came up on http://127.0.0.1:5000" >&2
-            kill "$pid" 2>/dev/null || true
-            exit 1
-          fi
-          if ! grep -q "mounted" out.log err.log 2>/dev/null; then
-            echo "FUSE mount never came up (no 'mounted' log line)" >&2
-            kill "$pid" 2>/dev/null || true
-            exit 1
-          fi
-          kill "$pid" 2>/dev/null || true
+  race-linux:
+    # The packages where many goroutines share state.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y libturbojpeg0-dev
+      - run: go test -race ./internal/live ./internal/webui
 
   build-windows-cross:
-    # Cheap compile-only check that the CGO_ENABLED=0 Windows cross-build
-    # (packaging/windows/build.sh) keeps working — see that script's own
-    # comment for why this is a real, proven-functional build and not
-    # just a type-check.
+    # Quick check that the Windows build made on Linux
+    # (packaging/windows/build.sh) still compiles.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,92 +51,32 @@ jobs:
       - run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...
 
   test-windows-real:
-    # build-windows-cross above only proves the code compiles for Windows,
-    # from a Linux runner, cross-compiled — not that it actually runs. This
-    # job is the real thing: a genuine, ephemeral Windows VM (GitHub's
-    # windows-latest runner, free for public repos, destroyed right after
-    # the job finishes — nothing installed on any contributor's own
-    # machine), with the one real runtime dependency (WinFsp) installed the
-    # same way a real user would, running the actual built binary and
-    # checking both the web UI and the FUSE/WinFsp mount genuinely come up.
+    # Runs the tests and the finished program on a real Windows machine.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install WinFsp
-        # Must happen before the unit tests below, not after: internal/fuse's
-        # own test suite does a real mount, which panics with "cannot find
-        # winfsp" if this hasn't run yet (confirmed the hard way — this used
-        # to run after the tests).
-        run: choco install winfsp -y --no-progress
-      - name: Unit tests (CGO_ENABLED=0, matching the real shipped build)
+      - name: Unit tests (without cgo, like the released build)
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "0"
           go build ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go vet ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go test ./...
-      - name: Build via the real release packaging script
-        # Runs packaging/windows/build.sh itself (git-bash, preinstalled
-        # on windows-latest), not a hand-rolled re-implementation of it —
-        # this is the exact script a tagged release actually runs, icon
-        # embedding included, so a broken rsrc/build.sh change gets
-        # caught here on every push instead of only at release time.
+          exit $LASTEXITCODE
+      - name: Build with the release script
         shell: bash
         run: VERSION=test-ci bash packaging/windows/build.sh
-      - name: Fake a minimal X-Plane + scenery layout (no real X-Plane needed)
-        shell: pwsh
+      - name: Check the package
+        shell: bash
         run: |
-          $xplane = ("$env:RUNNER_TEMP/xplane" -replace '\\', '/')
-          $scenery = ("$env:RUNNER_TEMP/scenery" -replace '\\', '/')
-          New-Item -ItemType Directory -Force "$xplane/Custom Scenery" | Out-Null
-          New-Item -ItemType Directory -Force "$scenery/z_autoortho/scenery/z_ao_test" | Out-Null
-          $iniLines = @(
-            "[general]",
-            "gui = false",
-            "showconfig = false",
-            "debug = false",
-            "auto_open_ui = false",
-            "enable_tray = false",
-            "",
-            "[paths]",
-            "xplane_path = $xplane",
-            "scenery_path = $scenery"
-          )
-          $configPath = ("$env:USERPROFILE/.autoortho" -replace '\\', '/')
-          Set-Content -Path $configPath -Value $iniLines
-      - name: Run it for real and verify the web UI + mount come up
-        shell: pwsh
-        run: |
-          $exe = "dist\autoOr-simg-windows-amd64\autoOr-simg.exe"
-          if (-not (Test-Path $exe)) {
-            Write-Error "packaging script didn't produce $exe"
-            exit 1
-          }
-          if (-not (Test-Path "dist\autoOr-simg-windows-amd64\install.ps1")) {
-            Write-Error "packaging script didn't include install.ps1"
-            exit 1
-          }
-          $proc = Start-Process -FilePath $exe -ArgumentList "run", "--headless" `
-            -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
-          $ok = $false
-          for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Seconds 1
-            try {
-              $resp = Invoke-WebRequest -Uri "http://127.0.0.1:5000/" -UseBasicParsing -TimeoutSec 2
-              if ($resp.StatusCode -eq 200) { $ok = $true; break }
-            } catch {}
-          }
-          Write-Host "---- stdout ----"; Get-Content out.log -ErrorAction SilentlyContinue
-          Write-Host "---- stderr ----"; Get-Content err.log -ErrorAction SilentlyContinue
-          if (-not $ok) {
-            Write-Error "web UI never came up on http://127.0.0.1:5000"
-            exit 1
-          }
-          if (-not (Select-String -Path out.log -Pattern "mounted" -Quiet)) {
-            Write-Error "FUSE/WinFsp mount never came up (no 'mounted' log line)"
-            exit 1
-          }
-          Stop-Process -Id $proc.Id -Force
+          for f in autoOr-simg.exe install.ps1 README.txt; do
+            test -f "dist/autoOr-simg-windows-amd64/$f" || { echo "missing: $f" >&2; exit 1; }
+          done
+      - name: Run the program and check live mode
+        shell: bash
+        run: bash scripts/check_live.sh dist/autoOr-simg-windows-amd64/autoOr-simg.exe

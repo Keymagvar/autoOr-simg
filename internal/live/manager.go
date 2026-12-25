@@ -6,12 +6,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -76,18 +78,23 @@ type Config struct {
 	XPlanePath    string // X-Plane 12 folder
 	CustomScenery string // where the packs go; default <XPlanePath>/Custom Scenery
 	Opt           xpmesh.Options
-	Workers       int    // squares built at once (default 2)
-	Textures      string // "neutral": grey placeholders only; "full": download every texture at full size
-	TexWorkers    int    // textures built at once in "full" mode (default 4)
-	CacheDir      string // imagery chunk cache
-	FetchThreads  int    // shared chunk download pool (default 32)
-	Ring          int    // squares built beyond X-Plane's window (default Ring)
-	// Disk limits (enforced by the janitor). <= 0 means no limit, except
-	// MinFreeBytes which defaults to 10 GB.
-	CacheLimitBytes   int64 // image chunk cache
-	SceneryLimitBytes int64 // photo textures and DSFs in the packs
-	MinFreeBytes      int64 // pause everything below this much free space
-	Log               *slog.Logger
+	// AutoDetail builds each texture as sharp as X-Plane shows it from the
+	// aircraft's distance and height, and gives towns up to TownZoom.
+	AutoDetail   bool
+	TownZoom     int
+	Workers      int    // squares built at once (default 2)
+	Textures     string // "neutral": grey placeholders only; "full": download every texture at full size
+	TexWorkers   int    // textures built at once in "full" mode (default 4)
+	CacheDir     string // imagery chunk cache
+	FetchThreads int    // shared chunk download pool (default 32)
+	Ring         int    // squares built beyond X-Plane's window (default Ring)
+	// LimitBytes caps photos and scenery packs together (budget.go); <= 0
+	// means no limit. MinFreeBytes defaults to 10 GB.
+	LimitBytes   int64
+	MinFreeBytes int64 // pause everything below this much free space
+	// Color changes the photos; textures built with another one are built again.
+	Color tile.Color
+	Log   *slog.Logger
 }
 
 type sqEntry struct {
@@ -111,7 +118,7 @@ type Manager struct {
 	cfg        Config
 	baseDir    string
 	overlayDir string
-	neutral    string
+	neutral    *neutralSet
 
 	mu       sync.Mutex
 	cond     *sync.Cond
@@ -119,15 +126,29 @@ type Manager struct {
 	pos      xpudp.Position
 	texQueue map[string]xpmesh.Cell // texture name -> cell, waiting for a build
 	texDone  map[string]bool
-	texLow   map[string]xpmesh.Cell // low-detail built; upgraded within FullDetailKm
+	texLow   map[string]lowTex // built at lower detail; upgraded as the aircraft nears
 	route    *Route
 	texRetry map[string]time.Time // degraded textures, rebuilt after this time
 	texBusy  int
-	built    int64 // textures written this session
-	degraded int64 // of which with stand-in chunks (queued again)
+	// texBuilding: in a worker's hands now
+	texBuilding map[string]bool
+	built       int64 // textures written this session
+	degraded    int64 // of which with stand-in chunks (queued again)
 
-	cacher *tile.Cacher
-	disk   DiskStats
+	cacher     *tile.Cacher
+	disk       DiskStats
+	bud        *budget
+	visits     *visits
+	trimMu     sync.Mutex // one clean-up at a time; taken before mu
+	tightAt    time.Time
+	ahead      routeAhead
+	recolor    map[string]bool // textures still in another Color
+	recoloring bool            // some were, and the log has not said yet that all are done
+	noRoomAt   time.Time       // guarded by trimMu
+	towns      *towns          // with AutoDetail
+
+	heightZoom int
+	heightAt   time.Time
 }
 
 // New prepares the packs (folders, neutral texture, scenery_packs.ini).
@@ -161,15 +182,19 @@ func New(cfg Config) (*Manager, error) {
 		return nil, fmt.Errorf("not an X-Plane 12 folder (no Global Scenery): %s", cfg.XPlanePath)
 	}
 	m := &Manager{
-		cfg:        cfg,
-		baseDir:    filepath.Join(cs, BasePack),
-		overlayDir: filepath.Join(cs, OverlayPack),
-		squares:    map[Square]*sqEntry{},
-		texQueue:   map[string]xpmesh.Cell{},
-		texDone:    map[string]bool{},
-		texLow:     map[string]xpmesh.Cell{},
-		texRetry:   map[string]time.Time{},
+		cfg:         cfg,
+		baseDir:     filepath.Join(cs, BasePack),
+		overlayDir:  filepath.Join(cs, OverlayPack),
+		squares:     map[Square]*sqEntry{},
+		texQueue:    map[string]xpmesh.Cell{},
+		texDone:     map[string]bool{},
+		texLow:      map[string]lowTex{},
+		texRetry:    map[string]time.Time{},
+		texBuilding: map[string]bool{},
+		recolor:     map[string]bool{},
+		bud:         newBudget(cfg.LimitBytes),
 	}
+	m.visits = loadVisits(filepath.Join(m.baseDir, "visits.json"))
 	m.cond = sync.NewCond(&m.mu)
 	if _, err := os.Stat(m.baseDir); errors.Is(err, fs.ErrNotExist) {
 		cfg.Log.Warn("creating the live scenery packs; if X-Plane is already running, restart it once so it lists them",
@@ -183,18 +208,9 @@ func New(cfg Config) (*Manager, error) {
 			return nil, err
 		}
 	}
-	if m.cfg.Opt.FineZoom > m.cfg.Opt.Zoom && m.cfg.Opt.Fine == nil {
-		t0 := time.Now()
-		if ap, err := LoadAirports(cfg.XPlanePath, cs); err != nil {
-			cfg.Log.Warn("airports get no sharper imagery", "err", err)
-		} else {
-			m.cfg.Opt.Fine = ap.Near
-			cfg.Log.Info("airports get sharper imagery", "airports", ap.Count, "zoom", m.cfg.Opt.FineZoom,
-				"elsewhere", m.cfg.Opt.Zoom, "took", time.Since(t0).Round(time.Millisecond))
-		}
-	}
-	m.neutral = filepath.Join(m.baseDir, "textures", "_neutral.dds")
-	if err := writeNeutral(m.neutral); err != nil {
+	m.setupFine(cs)
+	var err error
+	if m.neutral, err = openNeutrals(filepath.Join(m.baseDir, "textures")); err != nil {
 		return nil, err
 	}
 	// Overlay first: each registration is appended, so the overlay lands
@@ -213,9 +229,49 @@ func New(cfg Config) (*Manager, error) {
 		// chunks rather than bake a stand-in, and never drop zoom under load.
 		tile.SetPerformanceMode("off")
 		tile.SetBC1Cache(false) // the pack keeps every finished texture
+		cfg.Color = cfg.Color.Clamp()
+		m.cfg.Color = cfg.Color
+		tile.SetColor(cfg.Color)
+		// A photo that doesn't fit is used all the same, just not kept.
+		tile.SetCacheBudget(m.bud.reserve, func(reserved, kept int64) { m.bud.settle(reserved, kept, 0) })
 		m.cacher = tile.NewCacher(cfg.CacheDir, cfg.TexWorkers*4, 30*time.Second, cfg.TexWorkers, cfg.TexWorkers*4, cfg.FetchThreads)
 	}
 	return m, nil
+}
+
+// setupFine says where the texture grid gets sharper than its base zoom:
+// around airports, and with AutoDetail in towns.
+func (m *Manager) setupFine(customScenery string) {
+	opt, log := &m.cfg.Opt, m.cfg.Log
+	if opt.Fine != nil {
+		return
+	}
+	var airports *Airports
+	airportZoom, townZoom := opt.FineZoom, 0
+	if airportZoom > opt.Zoom {
+		t0 := time.Now()
+		ap, err := LoadAirports(m.cfg.XPlanePath, customScenery)
+		if err != nil {
+			log.Warn("airports get no sharper imagery", "err", err)
+		} else {
+			airports = ap
+			log.Info("airports get sharper imagery", "airports", ap.Count, "zoom", airportZoom,
+				"elsewhere", opt.Zoom, "took", time.Since(t0).Round(time.Millisecond))
+		}
+	}
+	if m.cfg.AutoDetail && m.cfg.TownZoom > opt.Zoom {
+		townZoom = m.cfg.TownZoom
+		m.towns = newTowns(m.cfg.XPlanePath, filepath.Join(m.baseDir, "ground"), log)
+		log.Info("towns get sharper imagery", "zoom", townZoom, "elsewhere", opt.Zoom)
+	}
+	if airports == nil && m.towns == nil {
+		return
+	}
+	opt.FineZoom = max(airportZoom, townZoom)
+	opt.Fine = func(w, s, e, n float64, zoom int) bool {
+		return airports != nil && zoom < airportZoom && airports.Near(w, s, e, n) ||
+			m.towns != nil && zoom < townZoom && m.towns.near(w, s, e, n)
+	}
 }
 
 // adoptExisting marks squares already on disk (from an earlier run) ready.
@@ -246,6 +302,8 @@ func (m *Manager) Update(p xpudp.Position) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pos = p
+	m.visits.note(time.Now(), p.Lat, p.Lon)
+	m.logHeightLocked()
 	m.updateLocked()
 }
 
@@ -295,6 +353,17 @@ func (m *Manager) Route() *Route {
 	return m.route
 }
 
+// aheadWindow is the block X-Plane will have loaded in lookAheadMin
+// minutes; nil when the aircraft is slow. m.mu must be held.
+func (m *Manager) aheadWindow() []Square {
+	p := m.pos
+	if p.GSms <= 30 {
+		return nil
+	}
+	dist := math.Min(p.GSms*60*lookAheadMin/1000, lookAheadMaxKm)
+	return Window(Project(p.Lat, p.Lon, p.TrackDeg, dist))
+}
+
 func (m *Manager) updateLocked() {
 	p := m.pos
 	want := map[Square]bool{}
@@ -302,15 +371,9 @@ func (m *Manager) updateLocked() {
 		want[s] = true
 	}
 	win := Window(p.Lat, p.Lon)
-	var ahead []Square
-	// also the block where the aircraft will be in lookAheadMin minutes
-	if p.GSms > 30 {
-		dist := math.Min(p.GSms*60*lookAheadMin/1000, lookAheadMaxKm)
-		alat, alon := Project(p.Lat, p.Lon, p.TrackDeg, dist)
-		ahead = Window(alat, alon)
-		for _, s := range ahead {
-			want[s] = true
-		}
+	ahead := m.aheadWindow()
+	for _, s := range ahead {
+		want[s] = true
 	}
 	routeWant := map[Square]bool{}
 	if m.route != nil {
@@ -362,14 +425,19 @@ func (m *Manager) updateLocked() {
 			delete(m.squares, s)
 		}
 	}
+	m.forgetRecolorLocked()
 	m.cond.Broadcast()
 }
 
 // dropFiles removes a square's DSFs (base first). Its .ter files and
-// texture names stay: neighbours may share them, and they are cheap.
+// texture names stay: neighbours may share them, and the janitor sees to them.
 func (m *Manager) dropFiles(s Square) {
 	for _, d := range []string{m.baseDir, m.overlayDir} {
-		if err := os.Remove(filepath.Join(d, s.DSFRel())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p := filepath.Join(d, s.DSFRel())
+		size := m.takes(p)
+		if err := os.Remove(p); err == nil {
+			m.bud.settle(0, 0, -size)
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			m.cfg.Log.Warn("drop square", "square", s.String(), "err", err)
 		}
 	}
@@ -494,6 +562,12 @@ func (m *Manager) Run(ctx context.Context) {
 	go func() { <-ctx.Done(); m.mu.Lock(); m.cond.Broadcast(); m.mu.Unlock() }()
 	var wg sync.WaitGroup
 	m.checkFree() // before any worker starts, so a full disk blocks the first build too
+	t0 := time.Now()
+	m.measure() // nothing is written before the total is known
+	m.Trim()
+	photos, scen, _ := m.bud.used()
+	m.cfg.Log.Info("disk use", "photos_gb", gbs(photos), "scenery_gb", gbs(scen), "limit_gb", gbs(max(0, m.cfg.LimitBytes)),
+		"took", time.Since(t0).Round(time.Millisecond))
 	wg.Add(1)
 	go func() { defer wg.Done(); m.janitor(ctx) }()
 	for range m.cfg.Workers {
@@ -510,11 +584,11 @@ func (m *Manager) Run(ctx context.Context) {
 		}()
 	}
 	if m.cfg.Textures == "full" {
-		for range m.cfg.TexWorkers {
+		for i := range m.cfg.TexWorkers {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				m.textureWorker(ctx)
+				m.textureWorker(ctx, m.cfg.AutoDetail && i%2 == 1)
 			}()
 		}
 	}
@@ -539,7 +613,7 @@ func (m *Manager) setState(s Square, f func(e *sqEntry)) {
 func (m *Manager) buildSquare(s Square) {
 	t0 := time.Now()
 	log := m.cfg.Log.With("square", s.String())
-	src := filepath.Join(m.cfg.XPlanePath, "Global Scenery", "X-Plane 12 Global Scenery", s.DSFRel())
+	src := sourceDSF(m.cfg.XPlanePath, s)
 	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
 		m.setState(s, func(e *sqEntry) { e.status.State = NoSource })
 		log.Info("no Global Scenery DSF: left to X-Plane")
@@ -557,6 +631,9 @@ func (m *Manager) buildSquare(s Square) {
 		fail(fmt.Errorf("read: %w", err))
 		return
 	}
+	if m.towns != nil {
+		m.towns.square(s, d) // while its scenery is at hand
+	}
 	res, err := xpmesh.Retexture(d, s.Lon, s.Lat, m.cfg.Opt)
 	if err != nil {
 		fail(fmt.Errorf("retexture: %w", err))
@@ -568,14 +645,15 @@ func (m *Manager) buildSquare(s Square) {
 			return
 		}
 	}
-	if err := writeAtomic(filepath.Join(m.overlayDir, s.DSFRel()), res.Overlay.Bytes()); err != nil {
+	over, overlay := filepath.Join(m.overlayDir, s.DSFRel()), res.Overlay.Bytes()
+	if err := m.putGround(over, blocks(int64(len(overlay))), func() error { return writeAtomic(over, overlay) }); err != nil {
 		fail(err)
 		return
 	}
 	dst, base := filepath.Join(m.baseDir, s.DSFRel()), res.Base.Bytes()
 	old, _ := os.ReadFile(dst)
 	changed := !bytes.Equal(old, base) // e.g. adopted from a run with other zooms
-	if err := writeAtomic(dst, base); err != nil {
+	if err := m.putGround(dst, blocks(int64(len(base))), func() error { return writeAtomic(dst, base) }); err != nil {
 		fail(err)
 		return
 	}
@@ -590,6 +668,7 @@ func (m *Manager) buildSquare(s Square) {
 		e.status.Textures = len(res.Cells)
 		e.status.BuildTime = took
 		e.cells = res.Cells
+		m.forgetRecolorLocked()
 	}
 	if m.cfg.Textures == "full" {
 		e := m.squares[s]
@@ -624,44 +703,120 @@ func (m *Manager) placeCell(c xpmesh.Cell) error {
 		size := (e - w) * 111320 * math.Cos(clat*math.Pi/180)
 		body := fmt.Sprintf("A\n800\nTERRAIN\n\nLOAD_CENTER %.5f %.5f %d 4096\nBASE_TEX_NOWRAP ../textures/%s.dds\nNO_ALPHA\n",
 			clat, clon, int(size), name)
-		if err := writeAtomic(ter, []byte(body)); err != nil {
+		if err := m.putGround(ter, blockSize, func() error { return writeAtomic(ter, []byte(body)) }); err != nil {
 			return err
 		}
 	}
 	tex := filepath.Join(m.baseDir, "textures", name+".dds")
 	fi, err := os.Stat(tex)
 	if errors.Is(err, fs.ErrNotExist) {
-		return os.Link(m.neutral, tex)
+		return m.linkNeutral(tex)
 	}
-	if err == nil && !m.isNeutral(fi) {
+	if err == nil && !m.neutral.is(fi) {
 		_, lerr := os.Stat(tex + lowMarker)
+		skip, ok := readMarker(tex + lowMarker)
+		same := m.cacher == nil || textureColor(tex) == m.cfg.Color
 		m.mu.Lock()
-		if lerr == nil {
-			m.texLow[name] = c
-		} else {
+		switch {
+		case !same: // stays until it is built again
+			m.recolor[name], m.recoloring = true, true
+		case lerr != nil:
 			m.texDone[name] = true
+		case ok:
+			m.texLow[name] = lowTex{c, skip}
+		case !m.cfg.AutoDetail: // a small file: fine until the aircraft nears
+			m.texLow[name] = lowTex{c, lowSkip}
+		default: // built again in the full layout
 		}
 		m.mu.Unlock()
 	}
 	return nil
 }
 
-func (m *Manager) isNeutral(fi os.FileInfo) bool {
-	nf, err := os.Stat(m.neutral)
-	return err == nil && os.SameFile(fi, nf)
+// recoloredLocked notes that a texture was built. m.mu must be held.
+func (m *Manager) recoloredLocked(name string) {
+	if !m.recolor[name] {
+		return
+	}
+	delete(m.recolor, name)
+	m.recolorDoneLocked()
+}
+
+// recolorDoneLocked logs once that nothing in the old colours is left,
+// not while squares that may bring more are still on the way.
+func (m *Manager) recolorDoneLocked() {
+	if !m.recoloring || len(m.recolor) > 0 {
+		return
+	}
+	for _, e := range m.squares {
+		if e.status.State == Queued || e.status.State == Building {
+			return
+		}
+	}
+	m.recoloring = false
+	m.cfg.Log.Info("every texture around has the new colours; X-Plane shows them after a scenery reload or restart")
+}
+
+// forgetRecolorLocked stops waiting for textures of dropped squares: no
+// worker builds them. They are marked again if their square comes back.
+func (m *Manager) forgetRecolorLocked() {
+	if len(m.recolor) == 0 {
+		return
+	}
+	used := map[string]bool{}
+	for _, e := range m.squares {
+		if e.status.State == Queued || e.status.State == Building {
+			return // its cells are not known yet; checked again when it is ready
+		}
+		for _, c := range e.cells {
+			used[c.Name(m.cfg.Opt)] = true
+		}
+	}
+	for n := range m.recolor {
+		if !used[n] {
+			delete(m.recolor, n)
+		}
+	}
+	m.recolorDoneLocked()
+}
+
+// textureColor is the Color a texture file was built with.
+func textureColor(path string) tile.Color {
+	f, err := os.Open(path)
+	if err != nil {
+		return tile.Color{}
+	}
+	defer f.Close()
+	var h [128]byte
+	io.ReadFull(f, h[:])
+	return tile.ColorOf(h[:])
+}
+
+// linkNeutral makes tex a grey placeholder.
+func (m *Manager) linkNeutral(tex string) error {
+	added, err := m.neutral.linkTo(tex)
+	if added {
+		m.cfg.Log.Info("placeholder texture reached the file system's link limit; started another copy")
+	}
+	return err
 }
 
 // textureWorker builds queued textures, nearest the aircraft first, and
 // renames each over its neutral link.
-func (m *Manager) textureWorker(ctx context.Context) {
+//
+// With AutoDetail, a worker that is quick takes the textures wanted at low
+// detail first: they need 1 to 16 images against 256, and would otherwise
+// stay grey until everything near the aircraft is done.
+func (m *Manager) textureWorker(ctx context.Context, quick bool) {
 	for ctx.Err() == nil {
 		m.mu.Lock()
 		var pick string
 		var cell xpmesh.Cell
 		bestD, bestW := math.Inf(1), math.Inf(1) // distance to its centre; build order
 		horizon := m.disk.HorizonKm
-		upgrade := false
-		consider := func(n string, c xpmesh.Cell, isUpgrade bool) {
+		upgrade, first := false, false
+		consider := func(n string, c xpmesh.Cell, have int) {
+			isUpgrade := have > 0
 			if at, ok := m.texRetry[n]; ok && time.Now().Before(at) {
 				return
 			}
@@ -671,7 +826,7 @@ func (m *Manager) textureWorker(ctx context.Context) {
 			if horizon > 0 && d >= horizon {
 				return // scenery budget full: only nearer textures are built
 			}
-			if isUpgrade && d >= FullDetailKm {
+			if isUpgrade && (!m.cfg.AutoDetail && d >= FullDetailKm || m.wantSkipLocked(c) >= have) {
 				return
 			}
 			// The texture under the aircraft first, then by distance to the
@@ -682,25 +837,40 @@ func (m *Manager) textureWorker(ctx context.Context) {
 			}
 		}
 		if !m.diskPausedLocked() {
-			for n, c := range m.texQueue {
-				consider(n, c, false)
+			if quick {
+				for n, c := range m.texQueue {
+					if m.firstSkipLocked(c) >= 2 {
+						consider(n, c, 0)
+					}
+				}
+				first = pick != ""
 			}
-			for n, c := range m.texLow {
-				consider(n, c, true)
+			if pick == "" {
+				for n, c := range m.texQueue {
+					consider(n, c, 0)
+				}
+			}
+			if !quick || pick == "" {
+				for n, c := range m.texLow {
+					consider(n, c.Cell, c.Skip)
+				}
 			}
 		}
 		skip := 0
+		var had lowTex
 		if pick != "" {
 			if upgrade {
+				had = m.texLow[pick]
 				delete(m.texLow, pick)
 			} else {
 				delete(m.texQueue, pick)
 			}
-			if bestD >= FullDetailKm {
-				// the same ground detail far away whatever the cell's zoom
-				skip = min(lowSkip+cell.Zoom-m.cfg.Opt.Zoom, maxLowSkip)
+			skip = m.wantSkipLocked(cell)
+			if first { // cover the ground; the flight plan sharpens it later
+				skip = m.firstSkipLocked(cell)
 			}
 			m.texBusy++
+			m.texBuilding[pick] = true
 		}
 		m.mu.Unlock()
 		if pick == "" {
@@ -719,9 +889,13 @@ func (m *Manager) textureWorker(ctx context.Context) {
 		}
 		t0 := time.Now()
 		var data []byte
+		var parts []tile.Segment
+		var size int64
 		var missing bool
 		var berr error
-		if skip > 0 {
+		if skip > 0 && m.cfg.AutoDetail {
+			parts, size, missing, berr = t.BuildLevels(ctx, skip) // same layout as the full file, with holes
+		} else if skip > 0 {
 			data, missing, berr = t.BuildSmall(ctx, skip) // real size: 16x smaller on disk and in VRAM
 		} else if missing, berr = t.BuildAll(ctx, 0); berr == nil {
 			data = t.DDS.Read(0, t.DDS.TotalSize)
@@ -730,7 +904,7 @@ func (m *Manager) textureWorker(ctx context.Context) {
 		// back to where it came from if it isn't finished
 		requeue := func() {
 			if upgrade {
-				m.texLow[pick] = cell
+				m.texLow[pick] = had
 			} else {
 				m.texQueue[pick] = cell
 			}
@@ -738,24 +912,51 @@ func (m *Manager) textureWorker(ctx context.Context) {
 		if ctx.Err() != nil {
 			m.mu.Lock()
 			m.texBusy--
+			delete(m.texBuilding, pick)
 			requeue() // not lost: built again on the next Start
 			m.mu.Unlock()
 			return
 		}
 		tex := filepath.Join(m.baseDir, "textures", pick+".dds")
 		err := berr
-		if err == nil && skip > 0 {
-			err = os.WriteFile(tex+lowMarker, nil, 0o644) // before the texture: a crash leaves it marked low
-		}
 		if err == nil {
-			err = writeAtomic(tex, data)
-		}
-		if err == nil && skip == 0 {
-			os.Remove(tex + lowMarker)
+			need := blocks(int64(len(data)))
+			if parts != nil {
+				need = partsSize(parts, size)
+			}
+			if skip > 0 {
+				need += blockSize // the marker
+			}
+			err = m.put(tex, need, func() error {
+				if skip > 0 {
+					var mark []byte // empty: a small file
+					if parts != nil {
+						mark = strconv.AppendInt(nil, int64(skip), 10)
+					}
+					// before the texture: a crash leaves it marked low
+					if err := os.WriteFile(tex+lowMarker, mark, 0o644); err != nil {
+						return err
+					}
+				}
+				var err error
+				if parts != nil {
+					err = writeParts(tex, parts, size)
+				} else {
+					err = writeAtomic(tex, data)
+				}
+				if err == nil && skip == 0 {
+					os.Remove(tex + lowMarker)
+				}
+				return err
+			})
 		}
 		m.mu.Lock()
 		m.texBusy--
+		delete(m.texBuilding, pick)
 		switch {
+		case errors.Is(err, errNoRoom):
+			requeue()
+			m.texRetry[pick] = time.Now().Add(time.Minute)
 		case err != nil:
 			m.cfg.Log.Error("texture build", "texture", pick, "err", err)
 			requeue()
@@ -767,11 +968,13 @@ func (m *Manager) textureWorker(ctx context.Context) {
 			m.texRetry[pick] = time.Now().Add(time.Minute)
 			m.cfg.Log.Warn("texture built with missing imagery, will retry", "texture", pick)
 		case skip > 0:
-			m.texLow[pick] = cell
+			m.recoloredLocked(pick)
+			m.texLow[pick] = lowTex{cell, skip}
 			delete(m.texRetry, pick)
 			m.built++
 			m.cfg.Log.Debug("texture built at low detail", "texture", pick, "km", fmt.Sprintf("%.0f", bestD), "took", time.Since(t0).Round(time.Millisecond))
 		default:
+			m.recoloredLocked(pick)
 			m.texDone[pick] = true
 			delete(m.texRetry, pick)
 			m.built++
@@ -801,8 +1004,12 @@ func writeAtomic(path string, b []byte) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
+	err := os.WriteFile(tmp, b, 0o644)
+	if err == nil {
+		err = os.Rename(tmp, path)
 	}
-	return os.Rename(tmp, path)
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }

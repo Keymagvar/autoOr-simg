@@ -27,7 +27,7 @@ function New-AutoOrthoShortcut {
 	# The .exe has its own embedded icon (internal/tray/icon.ico, baked in
 	# at build time via rsrc) — ",0" picks that first/only icon resource.
 	$Shortcut.IconLocation = "$ExePath,0"
-	$Shortcut.Description = "AutoOrtho /simg/ - unofficial Go rewrite of kubilus1's AutoOrtho"
+	$Shortcut.Description = "Photo scenery for X-Plane 12, built around your aircraft while you fly"
 	$Shortcut.Save()
 }
 
@@ -38,8 +38,5 @@ New-AutoOrthoShortcut (Join-Path ([Environment]::GetFolderPath("Desktop")) "auto
 Write-Host "==> installed."
 Write-Host "    binary:    $ExePath"
 Write-Host "    shortcuts: Start Menu and Desktop (autoOr-simg)"
-Write-Host ""
-Write-Host "Needs WinFsp installed once (https://winfsp.dev/rel/) before scenery"
-Write-Host "mounting will work — see README.txt."
 Write-Host ""
 Write-Host "Run via either new shortcut, or '$ExePath run' directly."

@@ -1,6 +1,8 @@
 package live
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,6 +41,28 @@ func TestAirports(t *testing.T) {
 		if got := a.Near(c.lon-1e-4, c.lat-1e-4, c.lon+1e-4, c.lat+1e-4); got != c.want {
 			t.Errorf("Near(%v, %v) = %v", c.lat, c.lon, got)
 		}
+	}
+}
+
+// Custom airports are found, also when X-Plane's folder has a [ in its name.
+func TestCustomAirports(t *testing.T) {
+	xp := filepath.Join(t.TempDir(), "X-Plane [12")
+	runway := "I\n1200 Generated\n\n1 686 0 0 UUOK Kursk\n" +
+		"100 45.00 1 0 0.25 1 3 0 12 51.7549 36.2752 0 60 2 0 0 0 30 51.7463 36.3155 0 60 2 0 0 0\n99\n"
+	custom := filepath.Join(xp, "Custom Scenery")
+	for _, pack := range []string{
+		filepath.Join(xp, "Global Scenery", "Global Airports"), filepath.Join(custom, "Kursk"),
+	} {
+		p := filepath.Join(pack, "Earth nav data")
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(p, "apt.dat"), []byte(runway), 0o644)
+	}
+	os.MkdirAll(filepath.Join(custom, "no airport"), 0o755)
+	a, err := LoadAirports(xp, custom)
+	if err != nil || a.Count != 2 {
+		t.Fatalf("%d airports read (%v), want the global and the custom one", a.Count, err)
 	}
 }
 

@@ -26,6 +26,9 @@ type Engine interface {
 	// ReloadScenery tells X-Plane to reload the scenery around the
 	// aircraft, so it picks up squares built after it loaded them.
 	ReloadScenery() error
+	// Trim shrinks what X-Plane has left behind and, near the limit,
+	// deletes old data; it returns the bytes freed.
+	Trim() (int64, error)
 	// InstallPlugin installs or updates the X-Plane plugin; RemovePlugin
 	// deletes it.
 	InstallPlugin() error
@@ -66,10 +69,21 @@ type LiveView struct {
 	Route    *RouteView    `json:"route,omitempty"`
 	// LastReload is when X-Plane was last told to reload (unix seconds).
 	LastReload int64 `json:"last_reload,omitempty"`
+	// ReloadNote says the automatic reload is waiting for video memory
+	// ("held") or was dropped for lack of it ("skipped").
+	ReloadNote string  `json:"reload_note,omitempty"`
+	GPU        GPUView `json:"gpu"`
 	// PackDir is the base pack folder X-Plane reads (for display).
 	PackDir string     `json:"pack_dir,omitempty"`
 	Error   string     `json:"error,omitempty"`
 	Plugin  PluginView `json:"plugin"`
+}
+
+// GPUView is the video memory in use on the whole card; total 0 if unknown.
+type GPUView struct {
+	UsedBytes  int64 `json:"used_bytes"`
+	TotalBytes int64 `json:"total_bytes"`
+	Low        bool  `json:"low"` // too little free for a safe scenery reload
 }
 
 // PositionView is the aircraft state, in pilot units.
@@ -110,9 +124,17 @@ type TextureView struct {
 	Near      []ZoomView `json:"near"`
 	FarNeeded int        `json:"far_needed"`
 	FarBuilt  int        `json:"far_built"`
+	// Sharper than usual because of the flight plan.
+	RouteNeeded int `json:"route_needed,omitempty"`
+	RouteBuilt  int `json:"route_built,omitempty"`
+	// Recolor textures still have the colours set before.
+	Recolor int `json:"recolor,omitempty"`
 	// Cells are the near textures: west, south, east, north, zoom,
 	// quality (0 waiting, 1 low detail, 2 full detail).
 	Cells [][6]float64 `json:"cells"`
+	// With automatic detail: the sharpest zoom of use at this height.
+	Auto       bool `json:"auto"`
+	HeightZoom int  `json:"height_zoom,omitempty"`
 }
 
 // ZoomView is the progress of one zoom near the aircraft.
@@ -122,16 +144,17 @@ type ZoomView struct {
 	Full   int `json:"full"`
 }
 
-// DiskView is the disk use against the enforced limits.
+// DiskView is the disk use against the limit.
 type DiskView struct {
+	Limit        int64   `json:"limit"` // photos and scenery together
 	CacheBytes   int64   `json:"cache_bytes"`
-	CacheLimit   int64   `json:"cache_limit"`
 	SceneryBytes int64   `json:"scenery_bytes"`
-	SceneryLimit int64   `json:"scenery_limit"`
 	FreeBytes    uint64  `json:"free_bytes"`
 	MinFree      int64   `json:"min_free"`
 	CacheFreed   int64   `json:"cache_freed"`
 	SceneryFreed int64   `json:"scenery_freed"`
+	Shrunk       int     `json:"shrunk"`
+	Tight        int     `json:"tight,omitempty"`
 	HorizonKm    float64 `json:"horizon_km,omitempty"`
 	Paused       string  `json:"paused,omitempty"`
 }

@@ -18,12 +18,13 @@ import (
 type Options struct {
 	Zoom    int    // imagery zoom of the textures (a 4096 px texture is 16x16 tiles of this zoom)
 	Maptype string // provider id used in texture names, e.g. "BI"
-	// FineZoom is the sharper zoom used where Fine says so (airports); no
-	// effect without Fine or when not above Zoom. Fine gets the bounds of
-	// an area in degrees. If it is true for an area it must be true for
-	// every larger area containing it.
+	// FineZoom is the sharpest zoom used where Fine says so (airports,
+	// towns); no effect without Fine or when not above Zoom. Fine gets the
+	// bounds of an area in degrees and the zoom it has, and says whether it
+	// needs a sharper one. If it is true for an area it must be true for
+	// every larger area containing it at a lower zoom.
 	FineZoom int
-	Fine     func(w, s, e, n float64) bool
+	Fine     func(w, s, e, n float64, zoom int) bool
 }
 
 // Cell is one texture: 16x16 imagery tiles of zoom Zoom, that is, the

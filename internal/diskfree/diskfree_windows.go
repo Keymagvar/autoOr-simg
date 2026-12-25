@@ -2,7 +2,11 @@
 
 package diskfree
 
-import "golang.org/x/sys/windows"
+import (
+	"os"
+
+	"golang.org/x/sys/windows"
+)
 
 func bytesFree(path string) (uint64, error) {
 	p, err := windows.UTF16PtrFromString(path)
@@ -15,3 +19,5 @@ func bytesFree(path string) (uint64, error) {
 	}
 	return avail, nil
 }
+
+func allocated(fi os.FileInfo) int64 { return fi.Size() }

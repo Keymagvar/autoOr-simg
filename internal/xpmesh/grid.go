@@ -49,7 +49,8 @@ func (g *grid) split(c Cell) bool {
 	}
 	v, ok := g.splits[c]
 	if !ok {
-		v = g.opt.Fine(CellBounds(c))
+		w, s, e, n := CellBounds(c)
+		v = g.opt.Fine(w, s, e, n, c.Zoom)
 		g.splits[c] = v
 	}
 	return v

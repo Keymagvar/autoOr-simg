@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"autoOr-simg/internal/provider"
@@ -47,6 +48,36 @@ type Chunk struct {
 
 func (c *Chunk) cachePath() string {
 	return filepath.Join(c.CacheDir, fmt.Sprintf("%d_%d_%d_%s.jpg", c.Col, c.Row, c.Zoom, c.Maptype))
+}
+
+// cacheBudget, when set, is asked for room before a file goes into the cache
+// and told afterwards what became of it.
+type cacheBudget struct {
+	reserve func(bytes int64) bool
+	settle  func(reserved, kept int64)
+}
+
+var budget atomic.Pointer[cacheBudget]
+
+// SetCacheBudget has every photo ask reserve for its size on disk before it
+// is kept; settle then ends that reservation.
+func SetCacheBudget(reserve func(bytes int64) bool, settle func(reserved, kept int64)) {
+	budget.Store(&cacheBudget{reserve, settle})
+}
+
+func (c *Chunk) save(data []byte) {
+	b, n := budget.Load(), (int64(len(data))+4095)/4096*4096
+	if b != nil && !b.reserve(n) {
+		return
+	}
+	kept := n
+	if err := os.WriteFile(c.cachePath(), data, 0o644); err != nil {
+		os.Remove(c.cachePath()) // half a photo is of no use
+		kept = 0
+	}
+	if b != nil {
+		b.settle(n, kept)
+	}
 }
 
 // isJPEG checks the standard JPEG magic bytes — getortho.py does the same
@@ -152,7 +183,7 @@ func (c *Chunk) Fetch(ctx context.Context, client *http.Client, p provider.Provi
 
 	if c.CacheDir != "" {
 		if err := os.MkdirAll(c.CacheDir, 0o755); err == nil {
-			_ = os.WriteFile(c.cachePath(), data, 0o644) // cache write failures are non-fatal
+			c.save(data) // not being able to is not an error
 		}
 	}
 	return data, nil

@@ -71,8 +71,9 @@ const (
 	routeSampleKm   = 2.0
 )
 
-// LatLon is a route point.
-type LatLon struct{ Lat, Lon float64 }
+// LatLon is a route point. AltFt is its height in the plan (above sea
+// level), 0 if it has none.
+type LatLon struct{ Lat, Lon, AltFt float64 }
 
 // Route is a loaded flight plan.
 type Route struct {
@@ -80,6 +81,7 @@ type Route struct {
 	Points []LatLon
 	// squares along the route, in route order, no repeats
 	squares []Square
+	profile []profilePoint
 }
 
 // NewRoute checks the points and works out the squares along them.
@@ -87,7 +89,7 @@ func NewRoute(name string, pts []LatLon) (*Route, error) {
 	if len(pts) < 2 {
 		return nil, errors.New("a flight plan needs at least two waypoints with coordinates")
 	}
-	r := &Route{Name: name, Points: pts}
+	r := &Route{Name: name, Points: pts, profile: heightProfile(pts)}
 	seen := map[Square]bool{}
 	add := func(lat, lon float64) {
 		s := Square{int(math.Floor(lat)), int(math.Floor(lon))}
@@ -194,7 +196,11 @@ func ParseFMS(data []byte) ([]LatLon, error) {
 		if n := len(pts); n > 0 && pts[n-1].Lat == lat && pts[n-1].Lon == lon {
 			continue
 		}
-		pts = append(pts, LatLon{lat, lon})
+		alt, err := strconv.ParseFloat(f[len(f)-3], 64)
+		if err != nil || alt < 0 || alt > 70000 {
+			alt = 0
+		}
+		pts = append(pts, LatLon{lat, lon, alt})
 	}
 	if len(pts) < 2 {
 		return nil, errors.New("no waypoints with coordinates found: is this an X-Plane .fms file?")

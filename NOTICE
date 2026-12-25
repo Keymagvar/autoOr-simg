@@ -1,0 +1,16 @@
+autoOr-simg
+Copyright 2026 Keymagvar
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Parts of the photo downloader, the tile and DDS texture code and the list of
+imagery sources (internal/tile, internal/provider, internal/native) were
+ported to Go and changed from AutoOrtho,
+https://github.com/kubilus1/autoortho, licensed under the Apache License 2.0.
+
+The X-Plane plugin is built with the X-Plane SDK headers in plugin/sdk,
+Copyright Laminar Research, Sandy Barbour and Ben Supnik; see
+plugin/sdk/license.txt.
+
+internal/native/testdata/lib/linux holds prebuilt copies of ISPC Texture
+Compressor (Intel) and libjpeg-turbo.

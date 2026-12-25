@@ -154,6 +154,7 @@ func (d *DDS) Header() []byte {
 	if len(h) != ddsHeaderSize {
 		panic(fmt.Sprintf("DDS header is %d bytes, want %d — field list drifted from the format", len(h), ddsHeaderSize))
 	}
+	currentColor().stamp(h)
 	return h
 }
 

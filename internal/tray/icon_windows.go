@@ -4,12 +4,9 @@ package tray
 
 import _ "embed"
 
-// icon.ico: vendored from autoortho/autoortho/imgs/ao-icon.ico (the same
-// icon Python's own Windows build already uses, via Nuitka's
-// --windows-icon-from-ico). systray's Windows backend writes this to a
-// temp .ico file and loads it via the Win32 icon APIs, which require a
-// real ICO container — a plain PNG does not work here, unlike
-// icon_other.go's platforms.
+// icon.ico is the SIMG logo in seven sizes, 16 to 256 px. systray writes
+// it to a temporary file and loads it with the Win32 icon functions, which
+// need a real .ico; the .exe carries the same file as its own icon.
 //
 //go:embed icon.ico
 var iconData []byte

@@ -75,7 +75,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 	cfg.confFile = confPath
 	cfg.Paths.XplanePath = dir
-	cfg.Live = Live{TextureZoom: 17, AirportZoom: 18, Textures: "neutral", SquareWorkers: 3, TextureWorkers: 6, Ring: 2, AutoStart: false, SceneryBudgetGB: 80, MinFreeGB: 15}
+	cfg.Live = Live{TextureZoom: 17, AirportZoom: 18, AutoDetail: true, TownZoom: 18, Textures: "neutral", SquareWorkers: 3, TextureWorkers: 6, Ring: 2, AutoStart: false, DiskLimitGB: 80, MinFreeGB: 15, Brightness: -10, Contrast: 5, Saturation: -50, Warmth: 50}
 	cfg.Memory = Memory{SoftPercent: 0.3, HardPercent: 0.6, CriticalPercent: 0.9}
 	if err := cfg.ComputeDerived(); err != nil {
 		t.Fatal(err)
@@ -103,14 +103,36 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 
 func TestValidateClamps(t *testing.T) {
 	cfg, _ := Default()
-	cfg.Live = Live{TextureZoom: 25, Textures: "bogus", SquareWorkers: 0, TextureWorkers: 99, Ring: -1, SceneryBudgetGB: 0, MinFreeGB: 0}
-	cfg.Cache.FileCacheSizeGB = 0
+	cfg.Live = Live{TextureZoom: 25, Textures: "bogus", SquareWorkers: 0, TextureWorkers: 99, Ring: -1, DiskLimitGB: 0, MinFreeGB: 0}
 	cfg.Validate()
 	if cfg.Live.TextureZoom != 19 || cfg.Live.Textures != "full" || cfg.Live.SquareWorkers != 1 || cfg.Live.TextureWorkers != 32 || cfg.Live.Ring != 0 {
 		t.Errorf("Validate = %+v", cfg.Live)
 	}
-	if cfg.Cache.FileCacheSizeGB < 1 || cfg.Live.SceneryBudgetGB < 1 || cfg.Live.MinFreeGB < 1 {
-		t.Errorf("a disk limit can be switched off: cache %d, scenery %d, min free %d",
-			cfg.Cache.FileCacheSizeGB, cfg.Live.SceneryBudgetGB, cfg.Live.MinFreeGB)
+	if cfg.Live.DiskLimitGB < 10 || cfg.Live.MinFreeGB < 1 {
+		t.Errorf("a disk limit can be switched off: limit %d, min free %d",
+			cfg.Live.DiskLimitGB, cfg.Live.MinFreeGB)
+	}
+}
+
+func TestDiskLimitFromTheTwoOldLimits(t *testing.T) {
+	for _, c := range []struct {
+		ini  string
+		want int
+	}{
+		{"[cache]\nfile_cache_size = 30\n[live]\nscenery_budget_gb = 60\n", 70},
+		{"[cache]\nfile_cache_size = 10\n[live]\nscenery_budget_gb = 25\n", 35},
+		{"[cache]\nfile_cache_size = 10\n[live]\nscenery_budget_gb = 25\ndisk_limit_gb = 120\n", 120},
+		{"", 70},
+	} {
+		dir := t.TempDir()
+		p := filepath.Join(dir, ".autoortho")
+		os.WriteFile(p, []byte("[paths]\ncache_dir = "+dir+"/cache\nlog_file = "+dir+"/log\n"+c.ini), 0o644)
+		cfg, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Live.DiskLimitGB != c.want {
+			t.Errorf("%q: limit %d, want %d", c.ini, cfg.Live.DiskLimitGB, c.want)
+		}
 	}
 }

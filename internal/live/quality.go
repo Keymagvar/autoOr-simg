@@ -9,11 +9,11 @@ import (
 // Quality of a texture file.
 const (
 	QualityNone = 0 // grey placeholder
-	QualityLow  = 1 // low-detail build
-	QualityFull = 2 // every pixel of its zoom
+	QualityLow  = 1 // less detail than wanted now
+	QualityFull = 2 // all the detail wanted
 )
 
-// ZoomProgress counts the textures of one zoom near the aircraft.
+// ZoomProgress counts the textures wanted at one zoom near the aircraft.
 type ZoomProgress struct {
 	Zoom, Needed, Full int
 }
@@ -30,13 +30,17 @@ type Progress struct {
 	Textures []NearTexture  // the same textures one by one
 	// Farther away low detail is enough (full counts as well).
 	FarNeeded, FarBuilt int
+	// Of those, the ones sharper than usual because of the flight plan.
+	RouteNeeded, RouteBuilt int
+	// Recolor textures still have other colours than set.
+	Recolor int
 }
 
 // Progress counts every texture once, also those that two squares share.
 func (m *Manager) Progress() Progress {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var p Progress
+	p := Progress{Recolor: len(m.recolor)}
 	seen := map[xpmesh.Cell]bool{}
 	zooms := map[int]*ZoomProgress{}
 	for _, e := range m.squares {
@@ -45,33 +49,43 @@ func (m *Manager) Progress() Progress {
 				continue
 			}
 			name := c.Name(m.cfg.Opt)
-			q := QualityNone
+			q, want := QualityNone, m.wantSkipLocked(c)
 			if m.texDone[name] {
 				q = QualityFull
-			} else if _, low := m.texLow[name]; low {
+			} else if low, ok := m.texLow[name]; ok {
 				q = QualityLow
+				if low.Skip <= want {
+					q = QualityFull
+				}
 			} else if _, queued := m.texQueue[name]; e.routeOnly && !queued {
 				continue // outside the flight plan's corridor: not wanted yet
 			}
 			seen[c] = true
+			if m.route != nil && want < m.usualSkipLocked(c) {
+				p.RouteNeeded++
+				if q == QualityFull {
+					p.RouteBuilt++
+				}
+			}
 			w, s, ea, n := xpmesh.CellBounds(c)
 			if !m.pos.Valid() || haversine(m.pos.Lat, m.pos.Lon, (s+n)/2, (w+ea)/2) >= FullDetailKm {
 				p.FarNeeded++
-				if q != QualityNone {
+				if q == QualityFull {
 					p.FarBuilt++
 				}
 				continue
 			}
-			z := zooms[c.Zoom]
+			zoom := c.Zoom - want
+			z := zooms[zoom]
 			if z == nil {
-				z = &ZoomProgress{Zoom: c.Zoom}
-				zooms[c.Zoom] = z
+				z = &ZoomProgress{Zoom: zoom}
+				zooms[zoom] = z
 			}
 			z.Needed++
 			if q == QualityFull {
 				z.Full++
 			}
-			p.Textures = append(p.Textures, NearTexture{w, s, ea, n, c.Zoom, q})
+			p.Textures = append(p.Textures, NearTexture{w, s, ea, n, zoom, q})
 		}
 	}
 	for _, z := range zooms {

@@ -1,21 +1,11 @@
 #!/usr/bin/env bash
 # Builds the Windows distributable as a plain zip: just autoOr-simg.exe
-# plus a README, no installer — a single statically-linked Go binary needs
-# none of the Python original's PyInstaller/NSIS machinery.
+# plus a README and an optional install script.
 #
-# CGO_ENABLED=0 is deliberate, not a shortcut: cgofuse needs no cgo at all
-# on Windows (it talks to WinFsp's DLL via plain syscalls, unlike its
-# Linux/macOS builds, which do need cgo — confirmed by actually building
-# both ways), so this produces a genuine cross-compiled
-# Windows binary from Linux with zero C toolchain. The one real cost: the
-# accelerated cgo codec path (internal/native's ISPC/libjpeg-turbo) isn't
-# available under CGO_ENABLED=0, so this binary uses the pure-Go DXT/JPEG
-# fallback (internal/native/dxt_go.go, jpeg_go.go) instead — slower, but
-# fully functional, and proven end-to-end under Wine (real network tile
-# fetch + decode + compress + DDS write) before this script was written.
-# Wiring up the accelerated path needs mingw-w64 (or a windows-latest CI
-# runner) plus vendoring a Windows libjpeg-turbo static lib that doesn't
-# exist in this repo yet (DESIGN.md §13) — not done by this script.
+# CGO_ENABLED=0 makes this a plain cross-compile from Linux, no C toolchain
+# needed. The cost: no ISPC or libjpeg-turbo, so the slower Go image code
+# (internal/native/dxt_go.go, jpeg_go.go) is used. Changing that needs
+# mingw-w64 and a Windows build of libjpeg-turbo (DESIGN.md §13).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

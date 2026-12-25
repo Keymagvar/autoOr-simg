@@ -34,6 +34,7 @@ type Server struct {
 	state  *AppState
 	log    *slog.Logger
 
+	preview  previewCache
 	httpSrv  *http.Server
 	upgrader websocket.Upgrader
 
@@ -103,10 +104,11 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("webui: embedding static assets: %w", err)
 	}
-	mux.Handle("/", http.FileServer(http.FS(webRoot)))
+	mux.Handle("/", servePage(webRoot))
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/api/state", s.handleAPIState)
 	mux.HandleFunc("/api/browse", s.handleAPIBrowse)
+	mux.HandleFunc("/api/color-preview", s.handleColorPreview)
 	mux.HandleFunc("/api/browse/native", s.handleAPIBrowseNative)
 	mux.HandleFunc("/api/detect-xplane", s.handleAPIDetectXPlane)
 
@@ -201,6 +203,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 type command struct {
 	Action string          `json:"action"`
+	Build  string          `json:"build,omitempty"` // the page it comes from
 	Data   json.RawMessage `json:"data,omitempty"`
 }
 
@@ -217,9 +220,15 @@ func (s *Server) handleCommand(ctx context.Context, cmd command) {
 	case "restart":
 		s.doRestart()
 	case "save_config":
+		if cmd.Build != pageBuild {
+			// It may lack newer settings, and saving would reset those.
+			s.log.Warn("settings not saved: they came from a dashboard tab opened before the last update; reload it")
+			s.state.broadcastError("not saved: a tab opened before the last update; reload it with Ctrl+Shift+R")
+			return
+		}
 		s.doSaveConfig(cmd.Data)
-	case "clean_cache":
-		s.doCleanCache()
+	case "trim":
+		s.doTrim()
 	case "reload_scenery":
 		if err := s.engine.ReloadScenery(); err != nil {
 			s.state.broadcastError(fmt.Sprintf("reload scenery: %v", err))
@@ -325,19 +334,24 @@ func (s *Server) doSaveConfig(data json.RawMessage) {
 	if in.CacheDir != "" {
 		cfg.Paths.CacheDir = in.CacheDir
 	}
-	cfg.Cache.FileCacheSizeGB = in.FileCacheSizeGB
 	cfg.AutoOrtho.MaptypeOverride = in.MaptypeOverride
 	cfg.AutoOrtho.FetchThreads = in.FetchThreads
 	cfg.Live.TextureZoom = in.TextureZoom
 	cfg.Live.AirportZoom = in.AirportZoom
+	cfg.Live.AutoDetail = in.AutoDetail
+	cfg.Live.TownZoom = in.TownZoom
 	cfg.Live.Textures = in.Textures
 	cfg.Live.SquareWorkers = in.SquareWorkers
 	cfg.Live.TextureWorkers = in.TextureWorkers
 	cfg.Live.Ring = in.Ring
 	cfg.Live.AutoStart = in.AutoStart
 	cfg.Live.AutoReload = in.AutoReload
-	cfg.Live.SceneryBudgetGB = in.SceneryBudgetGB
+	cfg.Live.DiskLimitGB = in.DiskLimitGB
 	cfg.Live.MinFreeGB = in.MinFreeGB
+	cfg.Live.Brightness = in.Brightness
+	cfg.Live.Contrast = in.Contrast
+	cfg.Live.Saturation = in.Saturation
+	cfg.Live.Warmth = in.Warmth
 	cfg.General.AutoOpenUI = in.AutoOpenUI
 	err := cfg.ComputeDerived() // clamps values, creates folders
 	s.state.mu.Unlock()
@@ -355,25 +369,16 @@ func (s *Server) doSaveConfig(data json.RawMessage) {
 	s.state.broadcastConfigSaved()
 }
 
-// doCleanCache is config_ui.py's "Clean Cache" button: trims the on-disk
-// tile cache down to the configured size limit, oldest files first.
-func (s *Server) doCleanCache() {
-	s.state.mu.Lock()
-	cacheDir := s.cfg.Paths.CacheDir
-	sizeGB := s.cfg.Cache.FileCacheSizeGB
-	s.state.mu.Unlock()
-
+// doTrim is the "Trim now" button.
+func (s *Server) doTrim() {
 	go func() {
-		n, freed, err := cleanCache(cacheDir, sizeGB)
+		freed, err := s.engine.Trim()
 		if err != nil {
-			s.state.broadcastError(fmt.Sprintf("clean cache: %v", err))
+			s.state.broadcastError(fmt.Sprintf("trim: %v", err))
 			return
 		}
-		s.log.Info("cache cleaned from web UI", "files_removed", n, "bytes_freed", freed)
-		s.state.hub.broadcast(event{Type: "cache_cleaned", Data: map[string]any{
-			"files_removed": n,
-			"bytes_freed":   freed,
-		}})
+		s.log.Info("disk use trimmed from the dashboard", "freed_mb", freed>>20)
+		s.state.hub.broadcast(event{Type: "trimmed", Data: map[string]any{"bytes_freed": freed}})
 	}()
 }
 

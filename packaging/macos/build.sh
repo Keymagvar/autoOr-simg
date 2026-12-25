@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-# Builds the macOS distributable as a plain zip (same reasoning as
-# packaging/windows/build.sh: a single static Go binary needs none of the
-# Python original's packaging machinery). Produces a universal-ish
-# amd64+arm64 pair of binaries? No — see below.
-#
-# MUST run natively on a real macOS machine (or a macos-latest CI runner):
-# unlike Windows, cgofuse requires real cgo on darwin (confirmed by trying
-# both ways from Linux), and there is no osxcross
-# toolchain available to cross-compile that cgo with. There is currently no
-# accelerated native codec for macOS either (internal/native's ISPC/
-# libjpeg-turbo libs are vendored for Linux and Windows only, not macOS —
-# DESIGN.md §13), so this build uses the same pure-Go DXT/JPEG fallback
-# Windows currently does (internal/native/defaults_cgo_other.go), not
-# because CGO_ENABLED=0 was chosen here (it's =1, for cgofuse's own
-# darwin cgo requirement) but because no native macOS codec library exists
-# yet to link against.
+# Builds the macOS distributable as a plain zip, for the Mac's own processor
+# (amd64 or arm64). Must run on a Mac or a macos-latest CI runner: the tray
+# icon needs cgo and Apple's frameworks. There is no native image codec for
+# macOS here, so it uses the slower Go code (DESIGN.md §13).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,7 +19,7 @@ OUT_DIR="${OUT_DIR:-$REPO_ROOT/dist}"
 STAGE_DIR="$OUT_DIR/$DIST_NAME"
 
 if [[ "$(uname)" != "Darwin" ]]; then
-	echo "this script must run on real macOS (cgofuse needs cgo there, and this" >&2
+	echo "this script must run on real macOS (the tray icon needs cgo there, and this" >&2
 	echo "repo has no osxcross cross-compile toolchain set up) — see the header" >&2
 	echo "comment above." >&2
 	exit 1
@@ -62,10 +50,7 @@ CONTENTS="$APP_DIR/Contents"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
 echo "==> building $APP_NAME.icns from internal/tray/icon.png"
-# Source art is only 60x60 (internal/tray/icon.png, the same square logo
-# the systray icon uses) — sips upscales it for the larger iconset sizes,
-# which will look soft at 512/1024px. Swap in a higher-resolution source
-# here if one ever gets made; the rest of this pipeline doesn't change.
+# Source art is 128 px; sips upscales it for the larger sizes.
 ICONSET="$OUT_DIR/autoOr-simg.iconset"
 rm -rf "$ICONSET"
 mkdir -p "$ICONSET"

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>autoOr-simg</title>
 <link rel="icon" type="image/png" href="logo.png">
+<meta name="page-build" content="{{build}}">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -83,6 +84,8 @@
           <button id="btn-reload" data-i18n="flight.reload">Reload scenery in X-Plane</button>
           <span id="reload-info" class="hint"></span>
         </div>
+        <p id="reload-note" class="hint hidden"></p>
+        <div class="stat-row"><span data-i18n="flight.gpu">Video memory</span><span id="ro-gpu">-</span></div>
         <div class="reload-row plugin-row">
           <span id="plugin-lamp" class="dot"></span>
           <span id="plugin-status" class="hint"></span>
@@ -103,6 +106,7 @@
         <h3 data-i18n="flight.textures_heading">Textures (4096 px)</h3>
         <div class="tex-bar"><div id="tex-bar-fill"></div></div>
         <div class="stat-row"><span data-i18n="flight.tex_done">built / needed</span><span id="ro-tex-done">-</span></div>
+        <div id="row-height-zoom" class="stat-row hidden"><span data-i18n="flight.height_zoom">Max. zoom from this height</span><span id="ro-height-zoom">-</span></div>
         <div id="tex-quality"></div>
         <div class="stat-row"><span data-i18n="flight.tex_active">downloading now</span><span id="ro-tex-busy">-</span></div>
         <div class="stat-row"><span data-i18n="flight.tex_queue">waiting</span><span id="ro-tex-queued">-</span></div>
@@ -133,12 +137,13 @@
       <span class="hint" data-i18n-html="setup.cache_hint">Downloaded imagery, reused when a texture is built again. Use a fast local drive.</span>
     </label>
     <label class="inline-field">
-      <span data-i18n="setup.cache_size_label">Cache size (GB)</span>
+      <span data-i18n="setup.disk_limit_label">Disk limit (GB)</span>
       <span class="path-row">
-        <input id="cfg-file_cache_size_gb" type="number" min="2" step="5">
-        <button id="btn-clean-cache" data-i18n="setup.clean_cache">Clean Cache</button>
+        <input id="cfg-disk_limit_gb" type="number" min="10" step="5">
+        <button id="btn-trim" type="button" data-i18n="setup.trim">Trim now</button>
       </span>
     </label>
+    <span class="hint" data-i18n="setup.disk_limit_hint">Photos and scenery textures together never take more than this. Scenery behind you shrinks; places not visited for longest are deleted first.</span>
     <label class="checkbox">
       <input id="cfg-auto_open_ui" type="checkbox">
       <span data-i18n="setup.auto_open_label">Open browser automatically on startup</span>
@@ -160,6 +165,16 @@
       <span data-i18n="live.airport_zoom_label">Airport zoom</span>
       <span class="hint" data-i18n="live.airport_zoom_hint">(sharper imagery within about 1 km of the runways)</span>
       <select id="cfg-airport_zoom"></select>
+    </label>
+    <label class="checkbox">
+      <input id="cfg-auto_detail" type="checkbox">
+      <span><span data-i18n="live.auto_detail_label">Automatic detail</span>
+      <span class="hint" data-i18n="live.auto_detail_hint">(sharp towns, plain fields and forest, and only the detail X-Plane shows from your height and distance)</span></span>
+    </label>
+    <label>
+      <span data-i18n="live.town_zoom_label">Town zoom</span>
+      <span class="hint" data-i18n="live.town_zoom_hint">(with automatic detail; fields and forest use the texture zoom)</span>
+      <select id="cfg-town_zoom"></select>
     </label>
     <label>
       <span data-i18n="live.textures_label">Textures</span>
@@ -187,11 +202,6 @@
       <input id="cfg-fetch_threads" type="number" min="1" max="256">
     </label>
     <label>
-      <span data-i18n="live.scenery_budget_label">Scenery budget (GB)</span>
-      <span class="hint" data-i18n="live.scenery_budget_hint">(photo textures written into the packs; farthest ones are freed first)</span>
-      <input id="cfg-scenery_budget_gb" type="number" min="5" step="5">
-    </label>
-    <label>
       <span data-i18n="live.min_free_label">Keep free on disk (GB)</span>
       <span class="hint" data-i18n="live.min_free_hint">(below this, all downloads and building pause)</span>
       <input id="cfg-min_free_gb" type="number" min="2" step="1">
@@ -207,16 +217,52 @@
     <span class="hint" data-i18n="live.apply_hint">Saved changes apply the next time live mode starts (Stop, then Run).</span>
   </section>
 
+  <section class="block" id="block-color">
+    <h2 data-i18n="color.heading">Photo colours</h2>
+    <div class="color-preview">
+      <figure><img id="color-before" alt=""><figcaption data-i18n="color.before">Photo</figcaption></figure>
+      <figure><img id="color-after" alt=""><figcaption data-i18n="color.after">With these settings</figcaption></figure>
+    </div>
+    <span id="color-none" class="hint hidden" data-i18n="color.none">No downloaded photos to show yet.</span>
+    <label class="color-row">
+      <span data-i18n="color.brightness">Brightness</span>
+      <input id="cfg-photo_brightness" type="range" min="-50" max="50" step="1">
+      <span id="val-photo_brightness" class="color-val">0</span>
+    </label>
+    <label class="color-row">
+      <span data-i18n="color.contrast">Contrast</span>
+      <input id="cfg-photo_contrast" type="range" min="-50" max="50" step="1">
+      <span id="val-photo_contrast" class="color-val">0</span>
+    </label>
+    <label class="color-row">
+      <span data-i18n="color.saturation">Saturation</span>
+      <input id="cfg-photo_saturation" type="range" min="-50" max="50" step="1">
+      <span id="val-photo_saturation" class="color-val">0</span>
+    </label>
+    <label class="color-row">
+      <span data-i18n="color.warmth">Warmth</span>
+      <input id="cfg-photo_warmth" type="range" min="-50" max="50" step="1">
+      <span id="val-photo_warmth" class="color-val">0</span>
+    </label>
+    <div class="color-buttons">
+      <button type="button" id="btn-color-next" data-i18n="color.next">Other place</button>
+      <button type="button" id="btn-color-reset" data-i18n="color.reset">Reset</button>
+    </div>
+    <span class="hint" data-i18n="color.hint">Save, then Stop and Run: textures are built again in the new colours, mostly from photos already on disk. X-Plane shows them after a restart or a scenery reload.</span>
+    <span id="color-pending" class="hint hidden"></span>
+  </section>
+
   <section class="block" id="block-stats">
     <h2 data-i18n="stats.heading">Stats</h2>
     <div class="stat-row"><span data-i18n="stats.process_memory">Process memory</span><span id="stat-rss">-</span></div>
     <span id="disk-paused" class="hint live-error hidden"></span>
+    <div class="stat-row"><span data-i18n="stats.disk_use">Disk use</span><span id="stat-disk">-</span></div>
+    <div class="tex-bar"><div id="disk-bar-fill"></div></div>
     <div class="stat-row"><span data-i18n="stats.cache_use">Image cache</span><span id="stat-cache">-</span></div>
-    <div class="tex-bar"><div id="cache-bar-fill"></div></div>
     <div class="stat-row"><span data-i18n="stats.scenery_use">Scenery textures</span><span id="stat-scenery">-</span></div>
-    <div class="tex-bar"><div id="scenery-bar-fill"></div></div>
     <div class="stat-row"><span data-i18n="stats.free">Free disk</span><span id="stat-free">-</span></div>
     <div class="stat-row"><span data-i18n="stats.freed">Freed this session</span><span id="stat-freed">-</span></div>
+    <span id="disk-tight" class="hint hidden"></span>
     <span id="disk-horizon" class="hint hidden"></span>
     <div class="stat-row"><span data-i18n="stats.packs">Scenery packs</span><span id="stat-pack" class="path-val">-</span></div>
     <span class="hint" data-i18n-html="stats.packs_hint">Listed at the end of <code>scenery_packs.ini</code>. The first time the packs are created, restart X-Plane once.</span>

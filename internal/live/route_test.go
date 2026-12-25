@@ -56,7 +56,7 @@ func TestParseFMS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pts) != 3 || pts[0] != (LatLon{47.260231, 11.343964}) || pts[2] != (LatLon{48.110278, 16.569722}) {
+	if len(pts) != 3 || pts[0].Lat != 47.260231 || pts[0].Lon != 11.343964 || pts[2].Lat != 48.110278 || pts[2].Lon != 16.569722 {
 		t.Errorf("1100: %v", pts)
 	}
 	pts, err = ParseFMS([]byte(fms3))

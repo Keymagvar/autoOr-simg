@@ -14,13 +14,6 @@ INSTALL_DIR="${AUTOORTHO_INSTALL_DIR:-$HOME/.local/opt/autoOr-simg}"
 BIN_DIR="${AUTOORTHO_BIN_DIR:-$HOME/.local/bin}"
 APPS_DIR="${AUTOORTHO_APPS_DIR:-$HOME/.local/share/applications}"
 
-if ! command -v fusermount3 >/dev/null 2>&1 && ! command -v fusermount >/dev/null 2>&1; then
-	echo "warning: no fusermount/fusermount3 found on PATH." >&2
-	echo "         autoOr-simg needs libfuse3 installed to mount scenery (this is a" >&2
-	echo "         one-time system package, e.g. 'libfuse3-3' / 'fuse3' depending" >&2
-	echo "         on your distro) - install it before running 'autoOr-simg run'." >&2
-fi
-
 echo "==> installing to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR/lib/linux" "$BIN_DIR" "$APPS_DIR"
 cp "$SCRIPT_DIR/autoOr-simg" "$INSTALL_DIR/"

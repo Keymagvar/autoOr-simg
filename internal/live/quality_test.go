@@ -26,7 +26,7 @@ func TestProgressPerQuality(t *testing.T) {
 			{51, 38}: {cells: []xpmesh.Cell{off}, routeOnly: true},
 		},
 		texDone:  map[string]bool{fine.Name(opt): true},
-		texLow:   map[string]xpmesh.Cell{coarse.Name(opt): coarse, far.Name(opt): far},
+		texLow:   map[string]lowTex{coarse.Name(opt): {coarse, 2}, far.Name(opt): {far, 2}},
 		texQueue: map[string]xpmesh.Cell{fine2.Name(opt): fine2, far2.Name(opt): far2},
 	}
 	p := m.Progress()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -50,6 +51,7 @@ func (f *fakeEngine) ReloadScenery() error {
 	defer f.mu.Unlock()
 	return errors.New("X-Plane is not connected")
 }
+func (f *fakeEngine) Trim() (int64, error) { return 5 << 20, nil }
 func (f *fakeEngine) InstallPlugin() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -233,20 +235,24 @@ func TestWebUI_SaveConfigPersistsToDisk(t *testing.T) {
 	newCache := cfg.Paths.CacheDir // keep a real, creatable dir
 	cmd := map[string]any{
 		"action": "save_config",
+		"build":  pageBuild,
 		"data": map[string]any{
-			"xplane_path":        cfg.Paths.XplanePath,
-			"cache_dir":          newCache,
-			"file_cache_size_gb": 99,
-			"maptype_override":   "EOX",
-			"fetch_threads":      24,
-			"texture_zoom":       17,
-			"airport_zoom":       18,
-			"textures":           "neutral",
-			"square_workers":     3,
-			"texture_workers":    6,
-			"ring":               2,
-			"auto_start":         false,
-			"auto_open_ui":       true,
+			"xplane_path":      cfg.Paths.XplanePath,
+			"cache_dir":        newCache,
+			"disk_limit_gb":    99,
+			"photo_warmth":     -7,
+			"maptype_override": "EOX",
+			"fetch_threads":    24,
+			"texture_zoom":     17,
+			"airport_zoom":     18,
+			"auto_detail":      true,
+			"town_zoom":        18,
+			"textures":         "neutral",
+			"square_workers":   3,
+			"texture_workers":  6,
+			"ring":             2,
+			"auto_start":       false,
+			"auto_open_ui":     true,
 		},
 	}
 	if err := conn.WriteJSON(cmd); err != nil {
@@ -261,15 +267,50 @@ func TestWebUI_SaveConfigPersistsToDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading back config file: %v", err)
 	}
-	if !strings.Contains(string(raw), "file_cache_size = 99") {
-		t.Fatalf("saved config file missing updated file_cache_size:\n%s", raw)
+	if !strings.Contains(string(raw), "disk_limit_gb = 99") {
+		t.Fatalf("saved config file missing updated disk_limit_gb:\n%s", raw)
 	}
 	if !strings.Contains(string(raw), "maptype_override = EOX") {
 		t.Fatalf("saved config file missing updated maptype_override:\n%s", raw)
 	}
-	for _, want := range []string{"texture_zoom = 17", "airport_zoom = 18", "textures = neutral", "ring = 2", "auto_start = False"} {
+	for _, want := range []string{"texture_zoom = 17", "airport_zoom = 18", "auto_detail = True", "town_zoom = 18", "textures = neutral", "ring = 2", "photo_warmth = -7", "photo_contrast = 0", "auto_start = False"} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("saved config file missing %q:\n%s", want, raw)
+		}
+	}
+}
+
+// A tab from before an update does not know the newer settings.
+func TestWebUI_SaveFromAnOldPageIsRefused(t *testing.T) {
+	srv, cfg, _ := newTestServer(t)
+	conn := dialWS(t, srv)
+	readEvent(t, conn)
+	limit := cfg.Live.DiskLimitGB
+	for _, build := range []string{"", "0123456789ab"} {
+		if err := conn.WriteJSON(map[string]any{"action": "save_config", "build": build, "data": map[string]any{"ring": 2}}); err != nil {
+			t.Fatal(err)
+		}
+		e := readEvent(t, conn)
+		for e.Type == "log_line" {
+			e = readEvent(t, conn)
+		}
+		if e.Type != "error" || cfg.Live.DiskLimitGB != limit {
+			t.Fatalf("build %q: event %q, limit %d", build, e.Type, cfg.Live.DiskLimitGB)
+		}
+	}
+}
+
+func TestWebUI_PageCarriesItsBuild(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	for path, want := range map[string]string{"/": `content="` + pageBuild + `"`, "/app.js": "reloadIfUpdated"} {
+		resp, err := http.Get(srv.URL() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !strings.Contains(string(b), want) || strings.Contains(string(b), buildMark) || resp.Header.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d bytes without %q, %v", path, len(b), want, resp.Header)
 		}
 	}
 }

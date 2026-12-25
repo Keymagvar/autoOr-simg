@@ -2,11 +2,8 @@
 # Builds a portable AppImage: one double-clickable file, no install step,
 # no root, no package manager — the Linux equivalent of the Windows exe
 # and the macOS .app bundle, carrying its own real icon the same way they
-# do. Deliberately NOT a Flatpak: Flatpak's sandbox restricts filesystem
-# access, and this app's one job is FUSE-mounting onto whatever Custom
-# Scenery path the user picks on their *host* filesystem — fighting that
-# sandbox for the app's entire purpose would defeat the point of using
-# one. AppImage has no such sandbox, so it doesn't have that problem.
+# do. Not a Flatpak: its sandbox would keep the app from the Custom Scenery
+# folder it has to write to.
 #
 # Reuses build.sh's own output (the staged binary + icon + lib) rather
 # than rebuilding — run build.sh first, or this re-runs it for you.
@@ -32,16 +29,8 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/linux"
 cp "$STAGE_DIR/autoOr-simg" "$APPDIR/usr/bin/"
 cp "$STAGE_DIR/lib/linux/libispc_texcomp.so" "$APPDIR/usr/lib/linux/"
 
-# Not $STAGE_DIR/autoOr-simg.png (that's internal/webui/web/logo.png, a
-# 508x676 non-square marketing/mascot image) — linuxdeploy's icon
-# deployment step requires an exact standard square resolution and
-# rejects anything else outright, so a non-square source fails the whole
-# build. This is a pre-generated 256x256 upscale of internal/tray/icon.png
-# (the same square master used for the macOS .icns, packaging/macos/
-# build.sh) committed as a static asset rather than generated at build
-# time via ImageMagick's `convert` — ubuntu-latest doesn't actually ship
-# it (confirmed: a real CI run failed with "convert: command not found"),
-# and a static asset is one less tool this script needs to assume exists.
+# linuxdeploy accepts only exact standard square sizes, so this is the SIMG
+# logo as a ready-made 256 px file (the CI image has no ImageMagick).
 cp "$SCRIPT_DIR/assets/autoOr-simg-256.png" "$APPDIR/autoOr-simg.png"
 
 # The tray feature (internal/tray) cgo-links GTK3 + libappindicator/
@@ -69,7 +58,7 @@ cat > "$APPDIR/autoOr-simg.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=autoOr-simg
-Comment=Unofficial Go rewrite of kubilus1's AutoOrtho scenery streamer
+Comment=Photo scenery for X-Plane 12, built around your aircraft while you fly
 Exec=autoOr-simg
 Icon=autoOr-simg
 Terminal=false

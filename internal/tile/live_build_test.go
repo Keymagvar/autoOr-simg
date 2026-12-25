@@ -142,3 +142,44 @@ func TestBuildSmall(t *testing.T) {
 		t.Error("skip 0 accepted")
 	}
 }
+
+func TestBuildLevels(t *testing.T) {
+	big, _ := newCountingTile(t, 10)
+	if _, err := big.BuildAll(context.Background(), 2); err != nil {
+		t.Fatal(err)
+	}
+	whole := big.DDS.Read(0, big.DDS.TotalSize)
+
+	tl, counts := newCountingTile(t, 10)
+	parts, size, degraded, err := tl.BuildLevels(context.Background(), 2)
+	if err != nil || degraded {
+		t.Fatalf("BuildLevels = %v, %v", degraded, err)
+	}
+	if n := requestCount(counts()); n != 16 {
+		t.Errorf("%d requests, want 16", n)
+	}
+	if size != int64(len(whole)) {
+		t.Fatalf("file of %d bytes, want %d", size, len(whole))
+	}
+	file := make([]byte, size)
+	filled := 0
+	for _, p := range parts {
+		filled += copy(file[p.Off:], p.Data)
+	}
+	if string(file[:128]) != string(whole[:128]) {
+		t.Error("header differs from the whole file's")
+	}
+	// everything from the stand-in level down equals the whole build
+	from := big.DDS.Mipmaps[1].StartPos
+	if string(file[from:]) != string(whole[from:]) {
+		t.Error("levels differ from the whole build")
+	}
+	if want := 128 + len(whole) - from; filled != want {
+		t.Errorf("%d bytes hold data, want %d", filled, want)
+	}
+	for _, skip := range []int{0, 9} {
+		if _, _, _, err := tl.BuildLevels(context.Background(), skip); err == nil {
+			t.Errorf("skip %d accepted", skip)
+		}
+	}
+}

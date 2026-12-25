@@ -1,43 +1,27 @@
-autoOr-simg (Go rewrite) — macOS distribution
-==============================================
+autoOr-simg for macOS
+=====================
 
-This zip contains autoOr-simg.app (drag it to /Applications, or just
-double-click it from wherever you extracted it) plus the bare
-autoOr-simg binary alongside it for terminal/script use.
+Photo scenery for X-Plane 12, built around your aircraft while you fly.
 
-This build isn't notarized yet, so Gatekeeper will refuse to open
-autoOr-simg.app the first time — right-click it -> Open (not a plain
-double-click) to get the "Open anyway" prompt, or remove the quarantine
-flag yourself first:
+This build has not been tested on a real Mac.
 
-    xattr -dr com.apple.quarantine autoOr-simg.app
-
-Once open, it runs as a menu-bar-only app (no Dock icon — see "menu-bar
-icon" below) with its own real icon, not a generic one.
-
-To use the bare binary directly from a terminal instead:
+Open autoOr-simg.app, or start the program from a terminal:
 
     ./autoOr-simg run
 
-This build uses autoOr-simg's pure-Go image codecs rather than an
-accelerated native one — there is no macOS build of the ISPC/
-libjpeg-turbo libraries the Linux/Windows builds use yet. Fully
-functional, just not yet as fast on very large tiles.
+The app is not notarized, so macOS blocks it the first time. Right-click it
+and choose Open, or run:
 
-One real system dependency this package does NOT and cannot bundle:
-macFUSE (https://osxfuse.github.io) or FUSE-T, the FUSE-compatible
-filesystem driver autoOr-simg needs to mount scenery for X-Plane to read.
-Install one of them once before running `./autoOr-simg run` — this is a
-one-time system install, identical to what every FUSE-based tool on
-macOS requires in any language.
+    xattr -dr com.apple.quarantine autoOr-simg.app
 
-First run: `./autoOr-simg run` creates a config directory under your
-home directory and walks you through the setup web UI at
-http://127.0.0.1:5000.
+Then open http://127.0.0.1:5000, choose your X-Plane folder and a disk limit,
+press Save and Run, and start X-Plane. If X-Plane was already open the first
+time, restart it once so that it sees the new scenery packs.
 
-A real macOS menu-bar icon (Open autoOr-simg / Stop / Restart / Shutdown)
-appears automatically unless you pass -H/--headless — the exact same
-internal/tray code the Linux/Windows builds use. autoOr-simg.app is set
-LSUIElement (menu-bar-only, no Dock icon/Cmd+Tab entry), matching that
-tray icon's own role as the app's actual UI entry point. Like the rest of
-this build, it hasn't been run on real macOS yet.
+Nothing else has to be installed: no macFUSE and no scenery packs. X-Plane's
+Global Scenery must be installed for the area you fly in.
+
+It runs as a menu-bar icon without a Dock icon. The X-Plane plugin is not
+available on macOS.
+
+Settings: ~/.autoortho

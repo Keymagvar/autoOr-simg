@@ -28,6 +28,8 @@ func main() {
 	cs := flag.String("custom-scenery", "", "where the packs go (default <xp>/Custom Scenery)")
 	zoom := flag.Int("zoom", 16, "imagery zoom of the textures")
 	airportZoom := flag.Int("airport-zoom", 18, "imagery zoom around airports (0: same as -zoom)")
+	auto := flag.Bool("auto", true, "detail by distance, height and ground type")
+	townZoom := flag.Int("town-zoom", 17, "with -auto: imagery zoom of towns")
 	maptype := flag.String("maptype", "BI", "imagery provider")
 	textures := flag.String("textures", "neutral", "neutral (grey placeholders) or full (download every texture)")
 	cache := flag.String("cache", os.ExpandEnv("$HOME/.autoortho-data/cache"), "imagery chunk cache")
@@ -37,14 +39,16 @@ func main() {
 	at := flag.String("at", "", "start position lat,lon: build around it before X-Plane runs")
 	once := flag.Bool("once", false, "with -at: exit once everything is built")
 	sim := flag.String("simulate", "", "fake flight lat,lon,track,knots instead of X-Plane")
+	limit := flag.Float64("limit-gb", 0, "disk limit for imagery and packs together (0: none)")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	m, err := live.New(live.Config{
 		XPlanePath: *xp, CustomScenery: *cs,
-		Opt:     xpmesh.Options{Zoom: *zoom, FineZoom: *airportZoom, Maptype: *maptype},
+		Opt:        xpmesh.Options{Zoom: *zoom, FineZoom: *airportZoom, Maptype: *maptype},
+		AutoDetail: *auto, TownZoom: *townZoom,
 		Workers: *workers, Textures: *textures, TexWorkers: *texWorkers,
-		CacheDir: *cache, Log: log,
+		CacheDir: *cache, LimitBytes: int64(*limit * (1 << 30)), Log: log,
 	})
 	if err != nil {
 		log.Error("start", "err", err)
