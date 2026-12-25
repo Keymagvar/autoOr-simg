@@ -104,16 +104,6 @@ header h1 {
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand-logo { height: 32px; width: auto; display: block; }
 
-#attribution-banner {
-  padding: 6px 20px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 11px;
-  text-align: center;
-}
-#attribution-banner a { color: var(--accent); }
-
 .header-right { display: flex; align-items: center; gap: 18px; }
 
 .lang-switch { display: flex; gap: 4px; }
@@ -460,7 +450,7 @@ label.checkbox input { width: auto; display: inline; accent-color: var(--accent)
 
 /* Fixed, low-opacity wallpaper behind everything — inserted first in
    <body> so it paints over body's own solid --bg fill but under every
-   later element, all of which (header, .block panels, the attribution
+   later element, all of which (header, .block panels, the plugin
    banner) have their own solid backgrounds and so stay fully legible on
    top of it regardless of what the photo looks like. */
 #bg-overlay-layer {

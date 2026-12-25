@@ -28,6 +28,8 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/linux"
 
 cp "$STAGE_DIR/autoOr-simg" "$APPDIR/usr/bin/"
 cp "$STAGE_DIR/lib/linux/libispc_texcomp.so" "$APPDIR/usr/lib/linux/"
+mkdir -p "$APPDIR/usr/share/doc/autoOr-simg"
+cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$APPDIR/usr/share/doc/autoOr-simg/"
 
 # linuxdeploy accepts only exact standard square sizes, so this is the SIMG
 # logo as a ready-made 256 px file (the CI image has no ImageMagick).

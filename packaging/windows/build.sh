@@ -43,6 +43,7 @@ file "$STAGE_DIR/autoOr-simg.exe" | grep -q "PE32+" || {
 }
 
 cp "$SCRIPT_DIR/README.txt" "$SCRIPT_DIR/install.ps1" "$STAGE_DIR/"
+cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$STAGE_DIR/"
 
 echo "==> zipping"
 # python3's zipfile instead of the `zip` CLI — not every build host (this

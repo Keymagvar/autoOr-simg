@@ -211,7 +211,6 @@ const I18N = {
 
     'theme.light': () => 'Light',
     'theme.dark': () => 'Dark',
-    'attribution.text': () => 'autoOr-simg is an unofficial Go reimplementation of <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">kubilus1’s AutoOrtho</a> — our thanks to the original project and its author.',
 
     'guide.tooltip': () => 'Usage Guide',
     'guide.title': () => 'Usage Guide',
@@ -425,7 +424,6 @@ const I18N = {
 
     'theme.light': () => 'Claro',
     'theme.dark': () => 'Oscuro',
-    'attribution.text': () => 'autoOr-simg es una reimplementación no oficial en Go de <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">AutoOrtho, de kubilus1</a> — gracias al proyecto original y a su autor.',
 
     'guide.tooltip': () => 'Guía de uso',
     'guide.title': () => 'Guía de uso',
@@ -628,7 +626,6 @@ const I18N = {
 
     'theme.light': () => 'Светлая',
     'theme.dark': () => 'Тёмная',
-    'attribution.text': () => 'autoOr-simg — неофициальная Go-реализация <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">AutoOrtho авторства kubilus1</a> — спасибо оригинальному проекту и его автору.',
 
     'settings.tooltip': () => 'Настройки',
     'settings.heading': () => 'Настройки',
@@ -828,7 +825,6 @@ const I18N = {
 
     'theme.light': () => 'Claro',
     'theme.dark': () => 'Escuro',
-    'attribution.text': () => 'autoOr-simg é uma reimplementação não oficial em Go do <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">AutoOrtho, de kubilus1</a> — nosso agradecimento ao projeto original e ao seu autor.',
 
     'settings.tooltip': () => 'Configurações',
     'settings.heading': () => 'Configurações',
@@ -1028,7 +1024,6 @@ const I18N = {
 
     'theme.light': () => 'Φωτεινό',
     'theme.dark': () => 'Σκοτεινό',
-    'attribution.text': () => 'Το autoOr-simg είναι μια ανεπίσημη υλοποίηση σε Go του <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">AutoOrtho του kubilus1</a> — ευχαριστούμε το αρχικό έργο και τον δημιουργό του.',
 
     'settings.tooltip': () => 'Ρυθμίσεις',
     'settings.heading': () => 'Ρυθμίσεις',
@@ -1228,7 +1223,6 @@ const I18N = {
 
     'theme.light': () => 'فاتح',
     'theme.dark': () => 'داكن',
-    'attribution.text': () => 'autoOr-simg هو تنفيذ غير رسمي بلغة Go لـ <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">AutoOrtho الخاص بـ kubilus1</a> — شكرنا للمشروع الأصلي ومؤلفه.',
 
     'settings.tooltip': () => 'الإعدادات',
     'settings.heading': () => 'الإعدادات',
@@ -1428,7 +1422,6 @@ const I18N = {
 
     'theme.light': () => '浅色',
     'theme.dark': () => '深色',
-    'attribution.text': () => 'autoOr-simg 是 <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">kubilus1 的 AutoOrtho</a> 的非官方 Go 语言实现 — 感谢原项目及其作者。',
 
     'settings.tooltip': () => '设置',
     'settings.heading': () => '设置',
@@ -1628,7 +1621,6 @@ const I18N = {
 
     'theme.light': () => 'Clair',
     'theme.dark': () => 'Sombre',
-    'attribution.text': () => 'autoOr-simg est une réimplémentation non officielle en Go de <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">AutoOrtho de kubilus1</a> — merci au projet original et à son auteur.',
 
     'settings.tooltip': () => 'Paramètres',
     'settings.heading': () => 'Paramètres',
@@ -1828,7 +1820,6 @@ const I18N = {
 
     'theme.light': () => 'Chiaro',
     'theme.dark': () => 'Scuro',
-    'attribution.text': () => 'autoOr-simg è una reimplementazione non ufficiale in Go di <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">AutoOrtho di kubilus1</a> — i nostri ringraziamenti al progetto originale e al suo autore.',
 
     'settings.tooltip': () => 'Impostazioni',
     'settings.heading': () => 'Impostazioni',
@@ -2028,7 +2019,6 @@ const I18N = {
 
     'theme.light': () => 'Hell',
     'theme.dark': () => 'Dunkel',
-    'attribution.text': () => 'autoOr-simg ist eine inoffizielle Go-Neuimplementierung von <a href="https://github.com/kubilus1/autoortho" target="_blank" rel="noopener">kubilus1s AutoOrtho</a> — unser Dank gilt dem ursprünglichen Projekt und seinem Autor.',
 
     'settings.tooltip': () => 'Einstellungen',
     'settings.heading': () => 'Einstellungen',

@@ -49,6 +49,7 @@ cp "$SCRIPT_DIR/assets/autoOr-simg-256.png" "$STAGE_DIR/autoOr-simg.png"
 cp "$SCRIPT_DIR/autoOr-simg.desktop" "$STAGE_DIR/"
 cp "$SCRIPT_DIR/install.sh" "$STAGE_DIR/"
 cp "$SCRIPT_DIR/README.txt" "$STAGE_DIR/"
+cp "$REPO_ROOT/LICENSE" "$REPO_ROOT/NOTICE" "$STAGE_DIR/"
 chmod +x "$STAGE_DIR/install.sh" "$STAGE_DIR/autoOr-simg"
 
 echo "==> verifying \$ORIGIN/lib/linux is the first RUNPATH entry (the dev-tree"
