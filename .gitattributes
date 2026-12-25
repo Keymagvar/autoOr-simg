@@ -1,0 +1,3 @@
+# The same line endings on every system: the web files are built into the
+# program and hashed, and the shell scripts need LF.
+* text=auto eol=lf
